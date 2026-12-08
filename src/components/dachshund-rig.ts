@@ -79,6 +79,8 @@ const FAR_OFFSET: Pt = { x: 2.6, y: -1.2 };
 
 const HIP: Pt = { x: 38.5, y: 34.5 };
 const SHOULDER: Pt = { x: 86.5, y: 37.5 };
+/** How far the shoulders are ahead of the hips. */
+export const TRUNK = SHOULDER.x - HIP.x;
 const HIND_TOE_X = 37.5;
 const FRONT_TOE_X = 85;
 const PIVOT: Pt = { x: 58, y: 36 };
@@ -384,7 +386,7 @@ export const RUN: Gait = {
 };
 
 /** One foot at stride phase p (0 = touchdown). */
-const gaitFoot = (g: Gait, p: number, hind: boolean): Foot => {
+export const gaitFoot = (g: Gait, p: number, hind: boolean): Foot => {
   const { sweep, duty } = g;
   const side = hind ? 1 : 0;
   const reach = g.reach[side]!;

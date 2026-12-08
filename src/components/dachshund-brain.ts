@@ -12,6 +12,7 @@ import {
   DROP,
   GNAW,
   GROUND,
+  IS_HIND,
   LIE,
   PICKUP,
   REST,
@@ -21,13 +22,16 @@ import {
   SPRAWL,
   STAND,
   STRETCH,
+  TRUNK,
   VIEW_BOX,
   WALK,
+  gaitFoot,
   gaitPose,
   lerp,
   mix,
   mouthOf,
   smooth,
+  spineOf,
   straight,
   strideOf,
   toeSet,
@@ -124,14 +128,31 @@ const EDGE = 34;
 const GRAVITY = 1900;
 /** Seconds she keeps looking at the pointer once it has stopped moving. */
 const GAZE_FOR = 6;
-/** Seconds to turn round. */
-const TURN_TIME = 1;
-/** Seconds one foot takes to step round during a turn. */
-const STEP_TIME = 0.11;
-/** How far a planted foot may get from where it belongs before it steps. */
-const STEP_AT = 6.5;
-/** Further than this it steps at once, even with its partner in the air. */
-const STEP_NOW = 11;
+/**
+ * How she comes round when she turns. She turns about a point some way
+ * along her body (`pivot`, in drawing units ahead of her hips), and that
+ * point keeps moving forward as she goes (`forward`), so every part of her
+ * travels in an arc.
+ */
+type Shape = { pivot: number; forward: number };
+/** From a stand: she steps off and walks a small loop back on herself. */
+const FROM_A_STAND: Shape = { pivot: 20, forward: 54 };
+/** No room ahead: her front end steps round over her hind feet. */
+const ON_THE_SPOT: Shape = { pivot: 16, forward: 20 };
+/** The same over her front feet, for when there is no room behind either. */
+const ON_THE_FOREHAND: Shape = { pivot: TRUNK - 16, forward: 20 };
+/** Already walking: she keeps walking, and curves round. */
+const ON_THE_MOVE: Shape = { pivot: TRUNK / 2, forward: 68 };
+/** Running: a wider sweep, as she cannot stop dead. */
+const ON_THE_RUN: Shape = { pivot: TRUNK / 2, forward: 130 };
+/**
+ * How fast her feet go round a turn, in px/s: at the least, when she is
+ * after the ball, and at a run. Otherwise a little quicker than her walk,
+ * so her feet keep about the rhythm they walk at.
+ */
+const TURN_SPEED = 48;
+const TURN_IN_A_HURRY = 85;
+const TURN_AT_A_RUN = 125;
 
 /** Legs move a beat apart during a change of pose, not all at once. */
 const LEG_ORDER = [0, 3, 2, 1];
@@ -257,15 +278,30 @@ export const createDog = (scale: number) => {
   let x = 0;
   let facing = 1;
   /**
-   * Turning round. Each foot is planted on a spot of ground and only moves
-   * by stepping, while the body comes round above it.
+   * Turning round. She walks round a curve, and each foot stays planted on
+   * its spot of ground until its turn comes to step.
    */
   let turn: {
-    from: number;
     to: number;
-    t: number;
-    feet: { at: Spot; step: { from: Spot; to: Spot; t: number } | null }[];
+    /** Screen x of the middle of the dog when the turn began. */
+    originX: number;
+    curve: Curve;
+    /** How far round the curve her feet have carried her. */
+    c: number;
+    /** Seconds since it began. */
+    since: number;
+    /** From a stand she looks round first, and then her feet follow. */
+    looks: boolean;
+    /** She has come round, and is walking off the last of the turn. */
+    round: boolean;
+    feet: Tread[];
+    /** Where she is off to once she is round, if anywhere, and how fast. */
+    goal: number | null;
+    walk: number;
+    top: number;
   } | null = null;
+  /** How much of a walk showed in the last moment of a turn. */
+  let turnW = 0;
   let view: View = straight(1);
   /** The head whipping from side to side as it shakes something. */
   let shaking = 0;
@@ -357,6 +393,7 @@ export const createDog = (scale: number) => {
         Math.min(2, Math.abs(g.dx - f.dx) * 0.22);
       return {
         dx: lerp(f.dx, g.dx, ei),
+        side: lerp(f.side ?? 0, g.side ?? 0, ei),
         lift: lerp(f.lift, g.lift, ei) + hop,
         paw: lerp(f.paw, g.paw, ei) + hop * 10,
         tilt: lerp(f.tilt, g.tilt, ei),
@@ -378,6 +415,8 @@ export const createDog = (scale: number) => {
   // --------------------------------------------------------- movement
 
   const relax = (dt: number) => {
+    // Coming round, her feet are busy: that sets its own pace.
+    if (turn) return;
     speed = 0;
     gaitW = Math.max(0, gaitW - dt / 0.18);
   };
@@ -399,22 +438,6 @@ export const createDog = (scale: number) => {
     return !blending() || blend.upright;
   };
 
-  /** Starts turning round to face the other way. */
-  const turnTo = (to: number) => {
-    if (turn !== null || to === facing) return;
-    const now = straight(facing);
-    turn = {
-      from: facing,
-      to,
-      t: 0,
-      // Its feet start planted wherever they are standing.
-      feet: pose.feet.map((f, i) => ({
-        at: toeSpot(i, f.dx, f.side ?? 0, now),
-        step: null,
-      })),
-    };
-  };
-
   /** Which way each part faces, a fraction `t` of the way through a turn. */
   const turning = (from: number, t: number): View => {
     // Either way it comes round toward you, through facing you at 90.
@@ -431,65 +454,312 @@ export const createDog = (scale: number) => {
       rear: swing((t - 0.22) / 0.78),
       // The head looks where it is going, and the tail trails behind.
       lead: way * 50 * bump(Math.pow(clamp(t / 0.62, 0, 1), 0.75)),
-      lag: way * 40 * bump((t - 0.2) / 0.8),
+      lag: way * 18 * bump((t - 0.2) / 0.8),
     };
   };
 
-  /** Moves the turn on, and gives the pose for this moment of it. */
+  /**
+   * The curve she walks round to face the other way: where the middle of
+   * her is, and which way each part of her faces, for how far her feet
+   * have carried her (`c`, in drawing units, from where the turn began).
+   * Before the curve she is walking up to it, and after it walking away.
+   */
+  const curveOf = (from: number, shape: Shape) => {
+    const way = from === 1 ? 1 : -1;
+    const hipX = CENTER_X - TRUNK / 2;
+    const pivotX = hipX + shape.pivot;
+    const N = 80;
+    const marks: { c: number; x: number; z: number }[] = [];
+    const ends = (t: number, pivot: Spot) => {
+      const spine = spineOf(turning(from, t));
+      const p = spine.at(pivotX);
+      const middle = { x: pivot.x - p.x, z: pivot.z - p.z };
+      const hips = spine.at(hipX);
+      const shoulders = spine.at(hipX + TRUNK);
+      return {
+        middle,
+        heading: (spine.yawAt(pivotX) * Math.PI) / 180,
+        hips: { x: middle.x + hips.x, z: middle.z + hips.z },
+        shoulders: { x: middle.x + shoulders.x, z: middle.z + shoulders.z },
+      };
+    };
+    // The point she turns about starts where it is and creeps forward.
+    let pivot = spineOf(turning(from, 0)).at(pivotX);
+    let last = ends(0, pivot);
+    let c = 0;
+    marks.push({ c, x: last.middle.x, z: last.middle.z });
+    for (let k = 1; k <= N; k++) {
+      const next = ends(k / N, pivot);
+      const heading = (last.heading + next.heading) / 2;
+      pivot = {
+        x: pivot.x + (Math.cos(heading) * shape.forward) / N,
+        z: pivot.z + (Math.sin(heading) * shape.forward) / N,
+      };
+      const now = ends(k / N, pivot);
+      // Her feet go as far as whichever end of her has further to go.
+      c += Math.max(
+        Math.hypot(now.hips.x - last.hips.x, now.hips.z - last.hips.z),
+        Math.hypot(
+          now.shoulders.x - last.shoulders.x,
+          now.shoulders.z - last.shoulders.z,
+        ),
+      );
+      marks.push({ c, x: now.middle.x, z: now.middle.z });
+      last = now;
+    }
+    const end = marks[N]!;
+    const at = (c: number) => {
+      if (c <= 0) return { x: way * c, z: 0, view: turning(from, 0) };
+      if (c >= end.c)
+        return {
+          x: end.x - way * (c - end.c),
+          z: end.z,
+          view: turning(from, 1),
+        };
+      let lo = 0;
+      let hi = N;
+      while (hi - lo > 1) {
+        const mid = (lo + hi) >> 1;
+        if (marks[mid]!.c <= c) lo = mid;
+        else hi = mid;
+      }
+      const a = marks[lo]!;
+      const b = marks[hi]!;
+      const f = (c - a.c) / (b.c - a.c || 1);
+      return {
+        x: lerp(a.x, b.x, f),
+        z: lerp(a.z, b.z, f),
+        view: turning(from, (lo + f) / N),
+      };
+    };
+    return { length: end.c, at };
+  };
+  type Curve = ReturnType<typeof curveOf>;
+
+  /** A foot on the ground, or on its way to where it will next come down. */
+  type Tread = {
+    at: Spot;
+    step: { from: Spot; to: Spot; since: number } | null;
+    /** Where it was in its stride at the last look. */
+    q: number;
+    /** Caught in the air as the turn began: how high, while it comes down. */
+    up: number;
+    /** It has come down since she got round, so it is back in step. */
+    home: boolean;
+  };
+  const wrap = (p: number) => ((p % 1) + 1) % 1;
+  const hop = (a: Spot, b: Spot, t: number): Spot => ({
+    x: lerp(a.x, b.x, t),
+    z: lerp(a.z, b.z, t),
+  });
+
+  /**
+   * Where a foot comes down if it lands when she has got `c` round the
+   * curve: under where it will hang halfway through its time on the
+   * ground, so each foot steps along its own arc.
+   */
+  const landing = (curve: Curve, leg: number, c: number): Spot => {
+    const ahead = c + (gait.duty * strideOf(gait)) / 2;
+    const body = curve.at(ahead);
+    const reach = gait.reach[IS_HIND[leg] ? 1 : 0]!;
+    const under = toeSpot(leg, reach, 0, body.view);
+    return { x: body.x + under.x, z: body.z + under.z };
+  };
+
+  /**
+   * Starts turning round to face the other way. With a `goal` she walks
+   * on toward it once she is round; without one she comes to a stand.
+   */
+  const turnTo = (
+    to: number,
+    goal: number | null = null,
+    walk = BRISK,
+    hurry = false,
+  ) => {
+    if (turn !== null || to === facing) return;
+    const from = facing;
+    const moving = gaitW > 0.5 && speed > 8 && moveDir === facing;
+    const ahead = from === 1 ? width - x : x;
+    const behind = from === 1 ? x : width - x;
+    const shape = moving
+      ? gait === RUN
+        ? ON_THE_RUN
+        : ON_THE_MOVE
+      : ahead > 68
+        ? FROM_A_STAND
+        : behind > 52
+          ? ON_THE_SPOT
+          : ON_THE_FOREHAND;
+    if (!moving) {
+      // From a stand, the front foot on the inside of the turn leads off.
+      speed = 0;
+      gait = WALK;
+      gaitW = 0;
+      phase = wrap(WALK.duty - WALK.phases[from === 1 ? 3 : 1]);
+      blendTo(STAND, 0.2);
+    }
+    const curve = curveOf(from, shape);
+    const stride = strideOf(gait);
+    const now = straight(from);
+    turn = {
+      to,
+      originX: x,
+      curve,
+      c: 0,
+      since: 0,
+      looks: !moving,
+      round: false,
+      goal,
+      walk,
+      top:
+        moving && gait === RUN
+          ? TURN_AT_A_RUN
+          : Math.max(TURN_SPEED, walk * 1.25, hurry ? TURN_IN_A_HURRY : 0),
+      // Her feet start planted wherever they are standing.
+      feet: pose.feet.map((f, i) => {
+        const at = toeSpot(i, f.dx, f.side ?? 0, now);
+        const q = wrap(phase + gait.phases[i]!);
+        const tread: Tread = { at, step: null, q, home: false, up: f.lift };
+        if (q >= gait.duty) {
+          // In the air already, or about to be: it carries on to where it
+          // will come down on the curve.
+          const down = landing(curve, i, (1 - q) * stride);
+          // Mid-step, it keeps the swing it is in. `from` is where that
+          // swing would have had to start for the foot to be here now.
+          const e = Math.min(0.97, smooth((q - gait.duty) / (1 - gait.duty)));
+          tread.step = moving
+            ? {
+                from: {
+                  x: (at.x - down.x * e) / (1 - e),
+                  z: (at.z - down.z * e) / (1 - e),
+                },
+                to: down,
+                since: gait.duty,
+              }
+            : { from: at, to: down, since: q };
+        }
+        return tread;
+      }),
+    };
+  };
+
+  /** Moves the turn on, and gives the walking pose for this moment of it. */
   const turnStep = (dt: number): Pose | null => {
     if (!turn) return null;
-    turn.t += dt / TURN_TIME;
-    const t = Math.min(1, turn.t);
-    view = turning(turn.from, t);
-    const soon = turning(turn.from, Math.min(1, t + 0.2));
-    const pair = (i: number) => (i + 2) % 4;
-    const feet = turn.feet.map((foot, i) => {
-      const rest = STAND.feet[i]!;
-      let lift = 0;
-      if (foot.step) {
-        foot.step.t += dt / STEP_TIME;
-        const e = smooth(Math.min(1, foot.step.t));
-        foot.at = {
-          x: lerp(foot.step.from.x, foot.step.to.x, e),
-          z: lerp(foot.step.from.z, foot.step.to.z, e),
-        };
-        lift = 3.2 * Math.sin(Math.PI * e);
-        if (foot.step.t >= 1) foot.step = null;
-      } else {
-        // Left behind by the body? Step to where it will be wanted next,
-        // unless the other foot of the pair is in the air.
-        const wanted = toeSpot(i, 0, 0, view);
-        const off = Math.hypot(foot.at.x - wanted.x, foot.at.z - wanted.z);
-        const partnerUp = turn!.feet[pair(i)]!.step !== null;
-        if (off > STEP_NOW || (off > STEP_AT && !partnerUp))
-          foot.step = { from: foot.at, to: toeSpot(i, 0, 0, soon), t: 0 };
+    const t = turn;
+    const stride = strideOf(gait);
+    const { duty } = gait;
+
+    // How fast: round the curve at a steady clip, easing down at the end
+    // of it if she has nowhere to go, and then as she nears where she is
+    // going.
+    let top = t.top;
+    const away = t.goal === null ? 0 : (t.goal - x) * t.to;
+    const running = gait === RUN;
+    if (t.round)
+      top =
+        (running ? SPRINT : t.walk) *
+        Math.max(0.15, Math.sqrt(clamp(away / (running ? 56 : 24), 0, 1)));
+    else if (t.goal === null)
+      top *= Math.max(
+        0.35,
+        Math.sqrt(clamp(px(t.curve.length - t.c) / 16, 0, 1)),
+      );
+    t.since += dt;
+    // From a stand her head comes round a moment before her feet move.
+    if (t.looks && t.since < 0.09) top = 0;
+    speed += clamp(top - speed, -520 * dt, (running ? 620 : 260) * dt);
+    const move = (speed * dt) / scale;
+    t.c += move;
+    phase += move / stride;
+    gaitW = Math.min(1, gaitW + dt / 0.2);
+    turnW = gaitW;
+
+    const body = t.curve.at(t.c);
+    view = body.view;
+    if (t.looks) {
+      // The look that starts it, giving way to the turn of her head that
+      // the curve itself brings.
+      const way = t.to === 1 ? -1 : 1;
+      const look = 64 * smooth(t.since / 0.2) * (1 - smooth(t.since / 0.75));
+      if (Math.abs(view.lead) < look) view = { ...view, lead: way * look };
+    }
+    x = t.originX + px(body.x);
+    if (!t.round && t.c >= t.curve.length) {
+      t.round = true;
+      facing = t.to;
+      moveDir = t.to;
+    }
+
+    const feet = t.feet.map((foot, i) => {
+      const hind = IS_HIND[i]!;
+      const q = wrap(phase + gait.phases[i]!);
+      if (foot.step && q < foot.q) {
+        // Down again.
+        foot.at = foot.step.to;
+        foot.step = null;
+        foot.home = t.round;
       }
-      const set = toeSet(i, foot.at, view);
+      if (!foot.step && q >= duty)
+        foot.step = {
+          from: foot.at,
+          to: landing(t.curve, i, t.c + (1 - q) * stride),
+          since: duty,
+        };
+      foot.q = q;
+      let shape = gaitFoot(gait, q, hind);
+      if (foot.step) {
+        const s = (q - foot.step.since) / (1 - foot.step.since);
+        foot.at = hop(foot.step.from, foot.step.to, smooth(s));
+        shape = gaitFoot(gait, duty + s * (1 - duty), hind);
+      }
+      const set = toeSet(
+        i,
+        { x: foot.at.x - body.x, z: foot.at.z - body.z },
+        view,
+      );
+      foot.up = Math.max(0, foot.up - 34 * dt);
       return {
         dx: set.dx,
         side: set.side,
-        lift,
-        paw: rest.paw + lift * 9,
-        tilt: rest.tilt,
+        lift: Math.max(shape.lift, foot.up),
+        paw: shape.paw,
+        tilt: shape.tilt,
       };
     });
-    // It drops a little and reaches with its head as it comes round.
-    const dip = Math.sin(Math.PI * t);
-    const body = {
-      ...STAND.body,
-      y: 1.3 * dip,
-      head: 6 * dip,
-      ear: 9 * dip,
-      tail: 5 * dip,
+
+    // She drops a little and reaches with her head as she comes round.
+    const stridden = gait.body(wrap(phase));
+    const lean = Math.sin(Math.PI * clamp(t.c / t.curve.length, 0, 1));
+    const made: Pose = {
+      feet,
+      body: {
+        ...stridden,
+        y: stridden.y + 1.1 * lean,
+        head: stridden.head + 5 * lean,
+        ear: stridden.ear + 7 * lean,
+        tail: stridden.tail - 9 * lean,
+      },
     };
-    if (turn.t >= 1) {
-      facing = turn.to;
-      turn = null;
-      // Any foot not quite home shuffles in as it settles.
-      pose = { feet, body };
-      blendTo(STAND, 0.24);
+
+    if (t.round) {
+      const there = t.goal === null || away < 0.4;
+      if (there) {
+        // Nowhere further to go: she comes to a stand, and any foot not
+        // quite home shuffles in as she settles.
+        turn = null;
+        speed = 0;
+        gaitW = 0;
+        posture = "stand";
+        pose = made;
+        blendTo(STAND, 0.3);
+        turnW = 1;
+      } else if (t.feet.every((foot) => foot.home)) {
+        // Every foot is back in step, so she just keeps walking.
+        turn = null;
+      }
     }
-    return { feet, body };
+    return made;
   };
 
   /** Heads for a spot. True once the middle of the dog is on it. */
@@ -499,8 +769,14 @@ export const createDog = (scale: number) => {
     runFrom: number,
     maxBack: number,
     dt: number,
+    hurry = false,
   ) => {
-    if (turn) return false;
+    if (turn) {
+      // Busy coming round. This is where she is off to afterwards.
+      turn.goal = goal;
+      turn.walk = walkSpeed;
+      return false;
+    }
     const dist = goal - x;
     const away = Math.abs(dist);
     if (away < 0.4) return true;
@@ -508,7 +784,14 @@ export const createDog = (scale: number) => {
     const stride = px(strideOf(gait));
 
     if (speed > 0 && moveDir !== dir) {
-      // Going the wrong way: brake first.
+      const ahead = moveDir === 1 ? width - x : x;
+      const sweep = gait === RUN ? 92 : 68;
+      if (moveDir === facing && away > maxBack && ahead > sweep) {
+        // Going the wrong way: she keeps going, and curves round.
+        turnTo(dir, goal, walkSpeed, hurry);
+        return false;
+      }
+      // No room for that, or backing up: brake first.
       speed = Math.max(0, speed - 1200 * dt);
       x += moveDir * speed * dt;
       phase += ((moveDir === facing ? 1 : -1) * speed * dt) / stride;
@@ -517,18 +800,18 @@ export const createDog = (scale: number) => {
     const backing = dir !== facing;
     if (backing && away > maxBack) {
       // Too far to shuffle backwards, so turn round.
-      relax(dt);
-      turnTo(dir);
+      turnTo(dir, goal, walkSpeed, hurry);
       return false;
     }
     if (speed === 0 && gaitW === 0) {
       gait = !backing && away > runFrom ? RUN : WALK;
       phase = 0;
     } else if (gait === WALK && !backing && away > runFrom * 1.5) {
-      // The ball got away: break into a run.
+      // Far to go: break into a run, gathering herself from the walk.
+      blendTo(STAND, 0.2);
       gait = RUN;
       phase = 0;
-      gaitW = 0.35;
+      gaitW = 0;
     }
     moveDir = dir;
     const running = gait === RUN;
@@ -687,6 +970,8 @@ export const createDog = (scale: number) => {
       ? [{ kind: "posture", posture: "lie" }, ...given]
       : given;
     twitch = null;
+    // Part of the way round a turn, she finishes it and stops there.
+    if (turn) turn.goal = null;
     const first = steps[0]?.kind;
     if (first !== "go" && first !== "chase") stop();
     acting = null;
@@ -764,7 +1049,6 @@ export const createDog = (scale: number) => {
           ball.y < 16 && Math.abs(ball.vx) < 90 && Math.abs(ball.vy) < 200;
         if (Math.abs(goal - x) < 2.5 && !turn) {
           if (facing !== side) {
-            relax(dt);
             turnTo(side);
             return false;
           }
@@ -778,7 +1062,7 @@ export const createDog = (scale: number) => {
           return true;
         }
         // After the ball it runs for anything more than a few steps.
-        moveToward(goal, BRISK, 50, 44, dt);
+        moveToward(goal, BRISK, 50, 44, dt, true);
         return false;
       }
       case "take": {
@@ -823,6 +1107,9 @@ export const createDog = (scale: number) => {
     for (let i = 0; i < 8; i++) {
       const s = plan[0];
       if (!s) return;
+      // Whatever is next waits until she has finished turning round.
+      if (turn && s.kind !== "go" && s.kind !== "chase" && s.kind !== "watch")
+        return;
       const done = run(s, dt);
       if (plan[0] !== s) continue;
       if (!done) return;
@@ -879,6 +1166,7 @@ export const createDog = (scale: number) => {
 
   /** What it gets up to when nobody has asked for anything. */
   const potter = (dt: number) => {
+    if (turn) return;
     relax(dt);
     x = clamp(x, EDGE, Math.max(EDGE, width - EDGE));
     if (calm) return;
@@ -1171,7 +1459,16 @@ export const createDog = (scale: number) => {
 
     const settled = blended(dt);
     const turned = turnStep(dt);
-    if (turned) pose = turned;
+    if (turned)
+      // Her feet are where they are planted. The rest eases into a walk.
+      pose = {
+        feet: turned.feet.map((f, i) => ({
+          ...f,
+          paw: lerp(settled.feet[i]!.paw, f.paw, turnW),
+          tilt: lerp(settled.feet[i]!.tilt, f.tilt, turnW),
+        })),
+        body: mix(settled, turned, turnW).body,
+      };
     else
       pose = gaitW > 0 ? mix(settled, gaitPose(gait, phase), gaitW) : settled;
 
