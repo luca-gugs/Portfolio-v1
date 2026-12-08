@@ -582,9 +582,10 @@ const outline = (pts: readonly Pt[]) => {
 
 /**
  * A point of an outline, with how thick the part is there (`half`, to
- * either side) and how far the part sits from the middle of the dog.
+ * either side), how far the part sits from the middle of the dog, and how
+ * far along the body it is: 0 at the hips, 1 from the shoulders forward.
  */
-type Slice = Pt & { half: number; away: number };
+type Slice = Pt & { half: number; away: number; fore: number };
 
 /** Many points along the smooth closed curve through the given ones. */
 const trace = (pts: readonly Slice[]): Slice[] => {
@@ -605,6 +606,7 @@ const trace = (pts: readonly Slice[]): Slice[] => {
         y: curve(p0.y, p1.y, p2.y, p3.y, t),
         half: lerp(p1.half, p2.half, t),
         away: lerp(p1.away, p2.away, t),
+        fore: lerp(p1.fore, p2.fore, t),
       });
     }
   }
@@ -674,8 +676,8 @@ const thicken = (pts: readonly Slice[]) => {
 
 /** How a rolled-over dog is seen: see `tipper`. */
 type Tip = {
-  girth: (tall: number, wide: number) => number;
-  at: (y: number, away: number) => number;
+  girth: (tall: number, wide: number, fore: number) => number;
+  at: (y: number, away: number, fore: number) => number;
 };
 
 /**
@@ -702,6 +704,7 @@ const barrel = (pts: readonly Slice[], tip: Tip) => {
     let hi = -Infinity;
     let wide = 0;
     let away = 0;
+    let fore = 0;
     let hits = 0;
     for (let i = 0; i < along.length; i++) {
       const a = along[i]!;
@@ -713,14 +716,15 @@ const barrel = (pts: readonly Slice[], tip: Tip) => {
       hi = Math.max(hi, y);
       wide += lerp(a.half, b.half, t);
       away += lerp(a.away, b.away, t);
+      fore += lerp(a.fore, b.fore, t);
       hits += 1;
     }
     if (!hits) continue;
     const tall = (hi - lo) / 2;
     // The ends are rounded off: nowhere much wider than it is tall.
     const across = Math.min(wide / hits, tall * 1.2 + 0.4);
-    const middle = tip.at((lo + hi) / 2, away / hits);
-    const half = tip.girth(tall, across);
+    const middle = tip.at((lo + hi) / 2, away / hits, fore / hits);
+    const half = tip.girth(tall, across, fore / hits);
     over.push({ x, y: middle - half });
     under.push({ x, y: middle + half });
   }
@@ -784,6 +788,8 @@ const HEAD_HALF = HEAD_POINTS.map(
   ([, y], i) => HEAD_WIDE[i]! * lerp(0.72, 1, smooth((y - 8.6) / 4.6)),
 );
 const EAR_HALF = 1.5;
+/** How much of its depth an ear keeps as the head rolls over. */
+const EAR_TUCK = 0.5;
 /** How far the ear sits from the middle of the skull: it hangs outward. */
 const earDepth = (y: number) => lerp(5.2, 7.8, smooth((y - 9) / 11));
 /** How far each leg sits from the middle of the body, near side first. */
@@ -804,35 +810,58 @@ const TRUNK_TALL = 11.6;
 const TRUNK_WIDE = 10;
 
 /**
+ * How far into a roll the hips start to follow the shoulders, as a share
+ * of the whole roll.
+ */
+const TWIST = 0.24;
+/** How far along the body a point is: 0 at the hips, 1 at the shoulders. */
+const foreOf = (x: number) => smooth((x - HIP.x) / (SHOULDER.x - HIP.x));
+
+/**
  * How things look once the dog is rolled over. Rolling turns the dog about
- * its own length, so things on the near side swing up or down.
+ * its own length, so things on the near side swing up or down. She goes
+ * over shoulders first and her hips follow, so her spine twists on the
+ * way: `fore` says where along the body something is, 0 at the hips and 1
+ * from the shoulders forward. Because the two ends are never on their side
+ * at the same moment, there are always legs to be seen.
  */
 const tipper = (body: Body) => {
-  // It goes over quickly through the middle, where it is on its side and
-  // there is least of it to see, and eases in and out at either end.
-  const through = smooth(smooth((body.roll ?? 0) / 180));
-  const roll = Math.PI * through;
+  const over = (body.roll ?? 0) / 180;
+  // Each end goes over quickly through the middle, where it is on its
+  // side and there is least of it to see, and eases in and out.
+  const ease = (t: number) => smooth(smooth(t));
+  const front = Math.PI * ease(over / (1 - TWIST));
+  const rear = Math.PI * ease((over - TWIST) / (1 - TWIST));
   const axis = rider(body)(SPINE).y;
-  const cos = Math.cos(roll);
-  const sin = Math.sin(roll);
-  // The legs swing over ahead of the body, so they are out of sight for
-  // only a moment and are soon waving about on top.
-  const legs = roll + rad(32) * sin;
-  const legCos = Math.cos(legs);
-  const legSin = Math.sin(legs);
-  /** Half the height of a round part that is `tall` upright and `wide`. */
-  const girth = (tall: number, wide: number) =>
-    Math.hypot(tall * cos, wide * sin);
-  // On its side the trunk is a little lower than it is upright, so the
-  // whole dog sinks by the difference and stays resting on the ground.
-  const sink = TRUNK_TALL - girth(TRUNK_TALL, TRUNK_WIDE);
+  const part = (roll: number) => {
+    const cos = Math.cos(roll);
+    const sin = Math.sin(roll);
+    // The legs swing over ahead of the body, so they are out of sight for
+    // only a moment and are soon waving about on top.
+    const legs = roll + rad(32) * sin;
+    // On its side the trunk is a little lower than it is upright, so the
+    // dog sinks by the difference and stays resting on the ground.
+    const sink = TRUNK_TALL - Math.hypot(TRUNK_TALL * cos, TRUNK_WIDE * sin);
+    return { cos, sin, legCos: Math.cos(legs), legSin: Math.sin(legs), sink };
+  };
+  const ends = [part(rear), part(front)] as const;
+  const at = (fore: number) =>
+    fore <= 0 ? ends[0] : fore >= 1 ? ends[1] : part(lerp(rear, front, fore));
   return {
-    tipped: Math.abs(sin) > 0.002,
-    girth,
-    at: (y: number, away: number) =>
-      axis + (y - axis) * cos + away * sin + sink,
-    leg: (y: number, away: number) =>
-      axis + (y - axis) * legCos + away * legSin + sink,
+    tipped: ends.some((end) => Math.abs(end.sin) > 0.002),
+    /** Half the height of a round part that is `tall` upright and `wide`. */
+    girth: (tall: number, wide: number, fore: number) => {
+      const { cos, sin } = at(fore);
+      return Math.hypot(tall * cos, wide * sin);
+    },
+    at: (y: number, away: number, fore: number) => {
+      const { cos, sin, sink } = at(fore);
+      return axis + (y - axis) * cos + away * sin + sink;
+    },
+    leg: (y: number, away: number, fore: number) => {
+      const { legCos, legSin, sink } = at(fore);
+      return axis + (y - axis) * legCos + away * legSin + sink;
+    },
   };
 };
 
@@ -989,13 +1018,15 @@ const RIGHT = straight(1);
 export const mouthOf = (body: Body, view: View = RIGHT): Pt => {
   const p = rider(body)(poseHead(CARRY, body));
   const seen = headView(body, view)(p, 1, 0);
-  return { x: seen.x, y: tipper(body).at(seen.y, 0) };
+  return { x: seen.x, y: tipper(body).at(seen.y, 0, 1) };
 };
 
 /** A point of a flat part, before the roll is applied to its height. */
 type Flat = Pt & {
   /** Depth from the middle of the dog. */
   away: number;
+  /** How far along the body: 0 at the hips, 1 from the shoulders forward. */
+  fore: number;
   /** Half its thickness as seen end-on, and half its width across. */
   depth: number;
   wide: number;
@@ -1008,11 +1039,14 @@ export const draw = ({ feet, body }: Pose, view: View = RIGHT): Drawing => {
   const tip = tipper(body);
   const spine = spineOf(view);
   const sideOn = (yaw: number) => Math.abs(Math.sin(rad(yaw))) < 0.002;
-  const turned = !sideOn(view.rear) || !sideOn(view.front) || view.lead !== 0;
+  // A head turn too small to see does not count. The head eases back to
+  // straight and never quite gets there, so `lead` is rarely exactly zero.
+  const turned =
+    !sideOn(view.rear) || !sideOn(view.front) || Math.abs(view.lead) > 0.1;
   /** A point on the body, at some depth, as it lands on screen. */
   const onBody = (p: Pt, depth: number): Pt => ({
     x: CENTER_X + spine.at(p.x).x + depth * Math.sin(rad(spine.yawAt(p.x))),
-    y: tip.leg(p.y, depth),
+    y: tip.leg(p.y, depth, foreOf(p.x - body.x)),
   });
 
   const legs = feet.map((f, i) => {
@@ -1031,7 +1065,8 @@ export const draw = ({ feet, body }: Pose, view: View = RIGHT): Drawing => {
       const depth = LEG_DEPTH[i]! + (f.side ?? 0) * along;
       return {
         x: jointX + (p.x - joint.x) * Math.cos(yaw) + depth * Math.sin(yaw),
-        y: tip.leg(p.y, depth),
+        // A leg goes over with its own end of the body.
+        y: tip.leg(p.y, depth, hind ? 0 : 1),
       };
     };
     return hind
@@ -1046,24 +1081,34 @@ export const draw = ({ feet, body }: Pose, view: View = RIGHT): Drawing => {
       : frontLeg(root, groundY, toeX, f, put);
   }) as Drawing["legs"];
 
-  // Flat parts show their thickness side to side when the dog is turned.
-  // Rolled, they stay rounded. Square on, the plain outline will do.
+  // Going over, parts are drawn rounded, and that comes first: a part
+  // drawn as turned is flat from top to bottom, so it would thin away to
+  // nothing halfway through a roll. Otherwise flat parts show their
+  // thickness side to side when the dog is turned, and square on the
+  // plain outline will do.
   const shape = (pts: Flat[]) =>
-    turned
-      ? thicken(
+    tip.tipped
+      ? barrel(
           pts.map((p) => ({
             x: p.x,
-            y: tip.at(p.y, p.away),
-            half: p.depth * p.side,
-            away: 0,
+            y: p.y,
+            half: p.wide,
+            away: p.away,
+            fore: p.fore,
           })),
+          tip,
         )
-      : tip.tipped
-        ? barrel(
-            pts.map((p) => ({ x: p.x, y: p.y, half: p.wide, away: p.away })),
-            tip,
+      : turned
+        ? thicken(
+            pts.map((p) => ({
+              x: p.x,
+              y: tip.at(p.y, p.away, p.fore),
+              half: p.depth * p.side,
+              away: 0,
+              fore: p.fore,
+            })),
           )
-        : outline(pts.map((p) => ({ x: p.x, y: tip.at(p.y, p.away) })));
+        : outline(pts.map((p) => ({ x: p.x, y: tip.at(p.y, p.away, p.fore) })));
 
   const torso = TORSO_POINTS.map(([x, y], i) => {
     const p = ride({ x, y });
@@ -1071,6 +1116,7 @@ export const draw = ({ feet, body }: Pose, view: View = RIGHT): Drawing => {
       x: CENTER_X + spine.at(p.x).x,
       y: p.y,
       away: 0,
+      fore: foreOf(x),
       depth: TORSO_HALF[i]!,
       wide: TRUNK_WIDE,
       side: Math.abs(Math.sin(rad(spine.yawAt(p.x)))),
@@ -1083,6 +1129,7 @@ export const draw = ({ feet, body }: Pose, view: View = RIGHT): Drawing => {
     const bent = ride(poseHead({ x, y }, body, share, HEAD_NOD[i]));
     return {
       ...seen(bent, share, 0),
+      fore: 1,
       depth: HEAD_HALF[i]!,
       wide: HEAD_WIDE[i]!,
     };
@@ -1093,6 +1140,10 @@ export const draw = ({ feet, body }: Pose, view: View = RIGHT): Drawing => {
       const bent = ride(poseHead(flopped, body));
       return {
         ...seen(bent, 1, side * earDepth(y)),
+        // Going over, the ears lie in close against the skull, so they
+        // stay part of the head's outline and never float free of it.
+        away: side * earDepth(y) * EAR_TUCK,
+        fore: 1,
         depth: EAR_HALF,
         wide: EAR_HALF,
       };
@@ -1104,7 +1155,7 @@ export const draw = ({ feet, body }: Pose, view: View = RIGHT): Drawing => {
   const tailCos = Math.cos(rad(view.rear - view.lag));
   const tailPut = (p: Pt): Pt => {
     const q = ride(p);
-    return { x: tailX + (q.x - tailRoot.x) * tailCos, y: tip.at(q.y, 0) };
+    return { x: tailX + (q.x - tailRoot.x) * tailCos, y: tip.at(q.y, 0, 0) };
   };
 
   return {

@@ -1217,11 +1217,15 @@ export const createDog = (scale: number) => {
     gaze.head += (gazeTo.head - gaze.head) * Math.min(1, dt * 7);
 
     // Standing straight, the head can still turn: watching the pointer, a
-    // glance at you, or a shake.
+    // glance at you, or a shake. Not while she is going over, though: then
+    // her head goes with the rest of her.
+    const over = acted.body.roll ?? 0;
+    const level = 1 - smooth(Math.min(over, 180 - over) / 20);
     if (!turn)
       view = {
         ...straight(facing),
-        lead: facing * Math.min(110, 40 * tiltAmp + gaze.lead) + shaking,
+        lead:
+          (facing * Math.min(110, 40 * tiltAmp + gaze.lead) + shaking) * level,
       };
     if (twitch) {
       twitch.t += dt;
