@@ -49,6 +49,8 @@ export default function Home() {
     >
       <h1 className="m-0 text-[34px] font-bold leading-[1.05] tracking-[-0.032em]">
         Luca Guglielmi
+        {/* The dog's ball. It drops off the heading: see Dachshund.tsx. */}
+        <span data-dog-ball aria-hidden="true" className="dog-dot" />
       </h1>
       <p className="mt-[14px] text-[17px] leading-[1.5] tracking-[-0.012em] text-ink">
         Founding engineer and first hire at{" "}

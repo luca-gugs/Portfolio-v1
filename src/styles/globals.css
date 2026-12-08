@@ -22,3 +22,226 @@ html {
     background: #eee;
   }
 }
+
+/* The dog, its ball and the small things around it
+   (see components/Dachshund.tsx) */
+.dachshund,
+.dog-ball,
+.dog-specks i,
+.dog-zzz,
+.dog-say {
+  position: fixed;
+  left: 0;
+  bottom: 0;
+  /* Own layer, so they glide between pixels instead of stepping. */
+  will-change: transform;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.dachshund,
+.dog-ball {
+  visibility: hidden;
+}
+.dachshund,
+.dog-specks i,
+.dog-zzz,
+.dog-say {
+  pointer-events: none;
+}
+.dachshund {
+  z-index: 50;
+}
+.dachshund svg {
+  display: block;
+  overflow: visible;
+  transform-origin: 50% 100%;
+}
+/* Only the dog itself takes clicks, not the box around it. */
+.dachshund path {
+  pointer-events: auto;
+  cursor: pointer;
+}
+/* Asleep: slow breathing. */
+.dachshund.is-asleep svg {
+  animation: dog-breathe 3.8s ease-in-out infinite;
+}
+
+.dog-ball {
+  z-index: 51;
+  border-radius: 50%;
+  background: #e33;
+  cursor: grab;
+  touch-action: none;
+}
+/* A bigger invisible target, so the ball is easy to pick up. */
+.dog-ball::after {
+  content: "";
+  position: absolute;
+  inset: -12px;
+  border-radius: 50%;
+}
+.dog-ball.is-held {
+  cursor: grabbing;
+}
+
+/* The red dot after the name: the ball, before it drops. Same size as
+   the ball, so the swap from one to the other does not show. */
+.dog-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-left: 3px;
+  border-radius: 50%;
+  background: #e33;
+}
+.dog-ball-out .dog-dot {
+  visibility: hidden;
+}
+
+/* Dirt thrown up while it digs. */
+.dog-specks i {
+  z-index: 49;
+  width: 2px;
+  height: 2px;
+  border-radius: 50%;
+  background: #111;
+  opacity: 0;
+}
+
+/* z's drifting up from its head while it naps. */
+.dog-zzz {
+  z-index: 52;
+  visibility: hidden;
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 9px;
+  line-height: 1;
+  color: #111;
+}
+.dog-zzz.is-on {
+  visibility: visible;
+}
+.dog-zzz span {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  opacity: 0;
+}
+.dog-zzz.is-on span {
+  animation: dog-zzz 3.6s linear infinite;
+}
+.dog-zzz.is-on span:nth-child(2) {
+  animation-delay: 1.2s;
+}
+.dog-zzz.is-on span:nth-child(3) {
+  animation-delay: 2.4s;
+}
+
+/* What you are typing to the dog, in small letters above it. */
+.dog-say {
+  z-index: 52;
+  bottom: 54px;
+  white-space: pre;
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 11px;
+  line-height: 1;
+  color: #111;
+  opacity: 0;
+  transition: opacity 0.4s ease;
+}
+.dog-say.is-on {
+  opacity: 1;
+  transition-duration: 0.12s;
+}
+/* The rest of the phrase, offered faintly. */
+.dog-say .rest {
+  color: #c4c4c4;
+}
+.dog-say .caret {
+  display: inline-block;
+  width: 1px;
+  height: 11px;
+  margin: 0 1px;
+  vertical-align: -1px;
+  background: #a8a8a8;
+  animation: dog-caret 1s steps(1) infinite;
+}
+.dog-say.is-heard .caret,
+.dog-say.is-missed .caret {
+  visibility: hidden;
+}
+/* A word it did not know. */
+.dog-say.is-missed .said {
+  color: #a8a8a8;
+}
+
+.dachshund.fade-in,
+.dog-ball.fade-in {
+  animation: dog-fade-in 0.6s ease both;
+}
+@keyframes dog-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes dog-breathe {
+  50% {
+    transform: scaleY(1.035);
+  }
+}
+@keyframes dog-zzz {
+  0% {
+    transform: translate(0, 0) scale(0.6);
+    opacity: 0;
+  }
+  15% {
+    opacity: 0.9;
+  }
+  45% {
+    transform: translate(6px, -11px) scale(0.9);
+  }
+  75% {
+    transform: translate(3px, -20px) scale(1.1);
+    opacity: 0.6;
+  }
+  100% {
+    transform: translate(9px, -28px) scale(1.25);
+    opacity: 0;
+  }
+}
+@keyframes dog-caret {
+  50% {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dachshund.is-asleep svg,
+  .dog-say .caret {
+    animation: none;
+  }
+  /* The z's hang still instead of drifting. */
+  .dog-zzz.is-on span {
+    animation: none;
+    opacity: 0.8;
+  }
+  .dog-zzz.is-on span:nth-child(2) {
+    transform: translate(5px, -9px) scale(1.1);
+    opacity: 0.55;
+  }
+  .dog-zzz.is-on span:nth-child(3) {
+    transform: translate(9px, -19px) scale(1.25);
+    opacity: 0.3;
+  }
+}
+
+@media print {
+  .dachshund,
+  .dog-ball,
+  .dog-specks,
+  .dog-zzz,
+  .dog-say {
+    display: none;
+  }
+}
