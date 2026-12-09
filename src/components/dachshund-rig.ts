@@ -584,10 +584,19 @@ const outline = (pts: readonly Pt[]) => {
 
 /**
  * A point of an outline, with how thick the part is there (`half`, to
- * either side), how far the part sits from the middle of the dog, and how
- * far along the body it is: 0 at the hips, 1 from the shoulders forward.
+ * either side), how far the part sits from the middle of the dog, how far
+ * along the body it is (0 at the hips, 1 from the shoulders forward), and
+ * how it has been turned: `len` is where the point was along the part
+ * before turning, and `cos` is how far across the screen a step along the
+ * part now goes (1 from the side, 0 end-on, -1 facing the other way).
  */
-type Slice = Pt & { half: number; away: number; fore: number };
+type Slice = Pt & {
+  half: number;
+  away: number;
+  fore: number;
+  cos: number;
+  len: number;
+};
 
 /** Many points along the smooth closed curve through the given ones. */
 const trace = (pts: readonly Slice[]): Slice[] => {
@@ -609,6 +618,8 @@ const trace = (pts: readonly Slice[]): Slice[] => {
         half: lerp(p1.half, p2.half, t),
         away: lerp(p1.away, p2.away, t),
         fore: lerp(p1.fore, p2.fore, t),
+        cos: lerp(p1.cos, p2.cos, t),
+        len: lerp(p1.len, p2.len, t),
       });
     }
   }
@@ -621,11 +632,25 @@ const ring = (out: readonly Pt[], back: Pt[]) =>
     .join("") + "Z";
 
 /**
+ * A slice across a round part: where it is on screen, its top and bottom,
+ * and half its width as seen from here.
+ */
+type Hoop = { x: number; top: number; bottom: number; half: number };
+
+/**
  * The same smooth outline, for a part that is turned part of the way round
  * and so shows some of its thickness. Works row by row: each row runs from
  * the leftmost to the rightmost thing at that height.
+ *
+ * A part is round in section, not a box: each end of a slice across it is
+ * taken as a circle as wide as the part is thick there. Turning a circle
+ * does not change its outline, which is what keeps a neck the same width
+ * as it twists, the way a round neck is, and gives a muzzle a round end.
+ *
+ * A part can also give slices across itself as `hoops`, and each bulges
+ * out by as much of its width as there is at that height.
  */
-const thicken = (pts: readonly Slice[]) => {
+const thicken = (pts: readonly Slice[], hoops: readonly Hoop[] = []) => {
   const along = trace(pts);
   let top = Infinity;
   let bottom = -Infinity;
@@ -635,29 +660,71 @@ const thicken = (pts: readonly Slice[]) => {
   }
   const left: Pt[] = [];
   const right: Pt[] = [];
-  const rows = Math.max(2, Math.ceil((bottom - top) / 0.9));
+  const rows = Math.max(2, Math.ceil((bottom - top) / 0.5));
   for (let r = 0; r <= rows; r++) {
     const y = lerp(top + 0.05, bottom - 0.05, r / rows);
-    let lo = Infinity;
-    let hi = -Infinity;
+    // Where the flat outline starts and ends at this height, with how
+    // thick the part is and how it is turned at either end.
+    let near = Infinity;
+    let far = -Infinity;
+    let nearHalf = 0;
+    let farHalf = 0;
+    let nearCos = 1;
+    let farCos = 1;
+    let nearLen = 0;
+    let farLen = 0;
     for (let i = 0; i < along.length; i++) {
       const a = along[i]!;
       const b = along[(i + 1) % along.length]!;
       if (a.y <= y === b.y <= y) continue;
       const t = (y - a.y) / (b.y - a.y);
       const x = lerp(a.x, b.x, t);
-      const half = lerp(a.half, b.half, t);
-      lo = Math.min(lo, x - half);
-      hi = Math.max(hi, x + half);
+      if (x < near) {
+        near = x;
+        nearHalf = lerp(a.half, b.half, t);
+        nearCos = lerp(a.cos, b.cos, t);
+        nearLen = lerp(a.len, b.len, t);
+      }
+      if (x > far) {
+        far = x;
+        farHalf = lerp(a.half, b.half, t);
+        farCos = lerp(a.cos, b.cos, t);
+        farLen = lerp(a.len, b.len, t);
+      }
+    }
+    let lo = Infinity;
+    let hi = -Infinity;
+    if (near <= far) {
+      // A circle at each end, no wider than the slice is long. Its middle
+      // sits in from the end, toward the other end of the part, so turning
+      // brings it out past the end, and end-on shows the whole of it.
+      const long = Math.abs(farLen - nearLen) / 2;
+      const inward = farLen >= nearLen ? 1 : -1;
+      const a = Math.min(nearHalf, long);
+      const b = Math.min(farHalf, long);
+      const nearMiddle = near + inward * a * nearCos;
+      const farMiddle = far - inward * b * farCos;
+      lo = Math.min(nearMiddle - a, farMiddle - b);
+      hi = Math.max(nearMiddle + a, farMiddle + b);
+    }
+    for (const hoop of hoops) {
+      if (y < hoop.top || y > hoop.bottom) continue;
+      const tall = (hoop.bottom - hoop.top) / 2;
+      const up = tall > 0 ? (y - (hoop.top + hoop.bottom) / 2) / tall : 0;
+      const reach = hoop.half * Math.sqrt(Math.max(0, 1 - up * up));
+      lo = Math.min(lo, hoop.x - reach);
+      hi = Math.max(hi, hoop.x + reach);
     }
     if (lo > hi) continue;
     left.push({ x: lo, y });
     right.push({ x: hi, y });
   }
   // Rows are cut straight across, so a nearly level edge can leave one
-  // row sticking out past its neighbours, or falling short of them. First
-  // no row may reach further than both rows beside it, then each row is
-  // let out as far as the rows beside it. That takes the spikes off.
+  // row sticking out past both its neighbours, or falling short of both.
+  // First no row may reach further than both rows beside it, then a row
+  // that falls short of both is let out to the nearer of them. That takes
+  // spikes and nicks off and leaves a slope exactly as it was. The top and
+  // bottom rows are left alone, so the ends stay rounded.
   const beside = (side: Pt[], i: number) => [
     side[i - 1]?.x ?? side[i + 1]?.x ?? side[i]!.x,
     side[i + 1]?.x ?? side[i - 1]?.x ?? side[i]!.x,
@@ -669,7 +736,10 @@ const thicken = (pts: readonly Slice[]) => {
       y: p.y,
     }));
     return trimmed.map((p, i) => ({
-      x: out(p.x, ...beside(trimmed, i)),
+      x:
+        i === 0 || i === trimmed.length - 1
+          ? p.x
+          : out(p.x, back(...beside(trimmed, i))),
       y: p.y,
     }));
   };
@@ -772,28 +842,44 @@ const HEAD_NOD = HEAD_BEND.map((share) => smooth((share - 0.6) / 0.4));
 const poseHead = (p: Pt, body: Body, bend = 1, nod = 1): Pt =>
   turn(turn(p, SKULL, (body.nod ?? 0) * nod), NECK, body.head * bend);
 
-// How thick each part is, front to back of the screen. The barrel of the
-// body is round, so it is thinner toward the back and the belly.
+// How thick each part is, front to back of the screen.
 /** Half the width of the body, side to side. */
 const TORSO_WIDE = 8.6;
-const TORSO_HALF = TORSO_POINTS.map(
-  ([, y]) => TORSO_WIDE * Math.sqrt(1 - Math.pow((y - 37) / 12.8, 2)),
-);
 /** A broad skull narrowing to the muzzle, side to side. */
-const HEAD_WIDE = HEAD_POINTS.map(([x]) =>
+const HEAD_WIDE = HEAD_POINTS.map(([x, y]) =>
   x < 97
-    ? lerp(9, 6.8, smooth((x - 86) / 11))
+    ? // The neck below the skull is the narrower of the two.
+      lerp(8.6, 6.8, smooth((x - 88) / 9)) * lerp(1, 0.7, smooth((y - 21) / 10))
     : lerp(6.8, 2.9, smooth((x - 100) / 11)),
 );
-/** The same seen end-on, where the top of the skull is domed. */
+/**
+ * The same seen end-on, where the top of the skull is domed. Where the
+ * neck runs back along the withers and down into the chest it has no
+ * thickness of its own: there the body's roundness is the trunk's.
+ */
 const HEAD_HALF = HEAD_POINTS.map(
-  ([, y], i) => HEAD_WIDE[i]! * lerp(0.72, 1, smooth((y - 8.6) / 4.6)),
+  ([x, y], i) =>
+    HEAD_WIDE[i]! *
+    lerp(0.34, 1, smooth((y - 8.6) / 7)) *
+    smooth((x - 74) / 5) *
+    (1 - smooth((y - 34) / 6)),
 );
 const EAR_HALF = 1.5;
 /** How much of its depth an ear keeps as the head rolls over. */
 const EAR_TUCK = 0.5;
-/** How far the ear sits from the middle of the skull: it hangs outward. */
-const earDepth = (y: number) => lerp(5.2, 7.8, smooth((y - 9) / 11));
+/**
+ * How far the ear sits from the middle of the skull, seen from the front.
+ * It starts close in, up on the dome, and hangs outward.
+ */
+const earDepth = (y: number) => lerp(3.4, 7.8, smooth((y - 9) / 9));
+/**
+ * The same while the head is only part of the way round. The flap is
+ * loose, so it hangs down against the neck and does not swing out as far
+ * as a stiff one would.
+ */
+const earHang = (y: number) => lerp(3.4, 3.1, smooth((y - 9) / 9));
+/** The flap thins toward its tip, which keeps the tip rounded. */
+const earHalf = (y: number) => EAR_HALF * lerp(1, 0.2, smooth((y - 16) / 4.6));
 /** How far each leg sits from the middle of the body, near side first. */
 const LEG_DEPTH = [5.5, 4.6, -5.5, -4.6];
 
@@ -1010,6 +1096,7 @@ const headView = (body: Body, view: View) => {
       away,
       /** How much of the part's thickness shows side to side. */
       side: Math.abs(Math.sin(a)),
+      cos: Math.cos(a),
     };
   };
 };
@@ -1029,6 +1116,10 @@ type Flat = Pt & {
   away: number;
   /** How far along the body: 0 at the hips, 1 from the shoulders forward. */
   fore: number;
+  /** Where it is along the part, before any turning. */
+  len: number;
+  /** How far across the screen a step along the part goes: see `Slice`. */
+  cos: number;
   /** Half its thickness as seen end-on, and half its width across. */
   depth: number;
   wide: number;
@@ -1088,7 +1179,7 @@ export const draw = ({ feet, body }: Pose, view: View = RIGHT): Drawing => {
   // nothing halfway through a roll. Otherwise flat parts show their
   // thickness side to side when the dog is turned, and square on the
   // plain outline will do.
-  const shape = (pts: Flat[]) =>
+  const shape = (pts: Flat[], hoops: readonly Hoop[] = []) =>
     tip.tipped
       ? barrel(
           pts.map((p) => ({
@@ -1097,6 +1188,8 @@ export const draw = ({ feet, body }: Pose, view: View = RIGHT): Drawing => {
             half: p.wide,
             away: p.away,
             fore: p.fore,
+            cos: 1,
+            len: p.len,
           })),
           tip,
         )
@@ -1105,25 +1198,80 @@ export const draw = ({ feet, body }: Pose, view: View = RIGHT): Drawing => {
             pts.map((p) => ({
               x: p.x,
               y: tip.at(p.y, p.away, p.fore),
-              half: p.depth * p.side,
+              half: p.depth,
               away: 0,
               fore: p.fore,
+              cos: p.cos,
+              len: p.len,
             })),
+            hoops,
           )
         : outline(pts.map((p) => ({ x: p.x, y: tip.at(p.y, p.away, p.fore) })));
 
-  const torso = TORSO_POINTS.map(([x, y], i) => {
+  const torso = TORSO_POINTS.map(([x, y]) => {
     const p = ride({ x, y });
     return {
       x: CENTER_X + spine.at(p.x).x,
       y: p.y,
       away: 0,
       fore: foreOf(x),
-      depth: TORSO_HALF[i]!,
+      len: p.x,
+      cos: Math.cos(rad(spine.yawAt(p.x))),
+      // Its thickness comes from `hoops` below, not from its outline.
+      depth: 0,
       wide: TRUNK_WIDE,
       side: Math.abs(Math.sin(rad(spine.yawAt(p.x)))),
     };
   });
+
+  // The trunk is round in section from rump to chest, so turned it shows
+  // a rounded end and never a flat one. These are its slices.
+  const hoops = (): Hoop[] => {
+    const along = trace(
+      TORSO_POINTS.map(([x, y]) => ({
+        ...ride({ x, y }),
+        half: 0,
+        away: 0,
+        fore: 0,
+        cos: 1,
+        len: x,
+      })),
+    );
+    let left = Infinity;
+    let right = -Infinity;
+    for (const p of along) {
+      left = Math.min(left, p.x);
+      right = Math.max(right, p.x);
+    }
+    const slices: Hoop[] = [];
+    const count = Math.ceil((right - left) / 1.1);
+    for (let k = 0; k <= count; k++) {
+      const x = lerp(left + 0.2, right - 0.2, k / count);
+      let top = Infinity;
+      let bottom = -Infinity;
+      for (let i = 0; i < along.length; i++) {
+        const a = along[i]!;
+        const b = along[(i + 1) % along.length]!;
+        if (a.x <= x === b.x <= x) continue;
+        const y = lerp(a.y, b.y, (x - a.x) / (b.x - a.x));
+        top = Math.min(top, y);
+        bottom = Math.max(bottom, y);
+      }
+      if (top > bottom) continue;
+      const fore = foreOf(x - body.x);
+      const high = tip.at(top, 0, fore);
+      const low = tip.at(bottom, 0, fore);
+      // It narrows toward either end, like the end of a loaf.
+      const wide = TORSO_WIDE * Math.min(1, Math.pow((bottom - top) / 14, 0.6));
+      slices.push({
+        x: CENTER_X + spine.at(x).x,
+        top: Math.min(high, low),
+        bottom: Math.max(high, low),
+        half: wide * Math.abs(Math.sin(rad(spine.yawAt(x)))),
+      });
+    }
+    return slices;
+  };
 
   const seen = headView(body, view);
   const head = HEAD_POINTS.map(([x, y], i) => {
@@ -1132,21 +1280,26 @@ export const draw = ({ feet, body }: Pose, view: View = RIGHT): Drawing => {
     return {
       ...seen(bent, share, 0),
       fore: 1,
+      len: bent.x,
       depth: HEAD_HALF[i]!,
       wide: HEAD_WIDE[i]!,
     };
   });
+  // How nearly end-on the head is: 0 from the side, 1 from the front.
+  const facing = Math.abs(Math.sin(rad(view.front + view.lead)));
   const ear = (side: number) =>
     EAR_POINTS.map(([x, y]) => {
       const flopped = turn({ x, y }, EAR_ROOT, body.ear);
       const bent = ride(poseHead(flopped, body));
+      const out = lerp(earHang(y), earDepth(y), smooth((facing - 0.8) / 0.18));
       return {
-        ...seen(bent, 1, side * earDepth(y)),
+        ...seen(bent, 1, side * out),
         // Going over, the ears lie in close against the skull, so they
         // stay part of the head's outline and never float free of it.
         away: side * earDepth(y) * EAR_TUCK,
         fore: 1,
-        depth: EAR_HALF,
+        len: bent.x,
+        depth: earHalf(y),
         wide: EAR_HALF,
       };
     });
@@ -1163,7 +1316,7 @@ export const draw = ({ feet, body }: Pose, view: View = RIGHT): Drawing => {
   return {
     legs,
     tail: tailPath(body.tail, body.tailCurl, tailPut),
-    torso: shape(torso),
+    torso: shape(torso, turned && !tip.tipped ? hoops() : []),
     head: shape(head),
     // Square on, the far ear is hidden exactly behind the near one.
     ears: [shape(ear(1)), turned || tip.tipped ? shape(ear(-1)) : ""],

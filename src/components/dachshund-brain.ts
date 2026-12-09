@@ -129,6 +129,13 @@ const GRAVITY = 1900;
 /** Seconds she keeps looking at the pointer once it has stopped moving. */
 const GAZE_FOR = 6;
 /**
+ * How far behind her head the pointer can get, in px, before she lets it
+ * go rather than twist round after it, and how close it has to come back
+ * before she takes it up again.
+ */
+const GAZE_BEHIND = 55;
+const GAZE_AGAIN = 30;
+/**
  * How she comes round when she turns. She turns about a point some way
  * along her body (`pivot`, in drawing units ahead of her hips), and that
  * point keeps moving forward as she goes (`forward`), so every part of her
@@ -350,6 +357,8 @@ export const createDog = (scale: number) => {
    */
   const gaze = { lead: 0, head: 0 };
   let gazeTo = { lead: 0, head: 0 };
+  /** The pointer has gone too far behind her to follow. */
+  let lostBehind = false;
 
   let specks: { x: number; y: number; vx: number; vy: number }[] = [];
   let speckDue = 0;
@@ -567,6 +576,71 @@ export const createDog = (scale: number) => {
   };
 
   /**
+   * Plants her feet where they are standing, ready to step along a curve
+   * from here. A foot due to be in the air sets off for where it will next
+   * come down. If she is already `moving` it keeps the swing it is in.
+   */
+  const treads = (curve: Curve, moving: boolean): Tread[] => {
+    const stride = strideOf(gait);
+    const now = straight(facing);
+    return pose.feet.map((f, i) => {
+      const at = toeSpot(i, f.dx, f.side ?? 0, now);
+      const q = wrap(phase + gait.phases[i]!);
+      const tread: Tread = { at, step: null, q, home: false, up: f.lift };
+      if (q >= gait.duty) {
+        const down = landing(curve, i, (1 - q) * stride);
+        // `from` is where that swing would have had to start for the foot
+        // to be here now.
+        const e = Math.min(0.97, smooth((q - gait.duty) / (1 - gait.duty)));
+        tread.step = moving
+          ? {
+              from: {
+                x: (at.x - down.x * e) / (1 - e),
+                z: (at.z - down.z * e) / (1 - e),
+              },
+              to: down,
+              since: gait.duty,
+            }
+          : { from: at, to: down, since: q };
+      }
+      return tread;
+    });
+  };
+
+  /** Walking straight on: the curve that is no curve at all. */
+  const lineOf = (dir: number): Curve => ({
+    length: 0,
+    at: (c) => ({ x: dir * c, z: 0, view: straight(dir) }),
+  });
+
+  /**
+   * Sets off, or changes pace, in whatever gait and at whatever point in
+   * its stride have just been set. Feet on the ground stay where they are
+   * until their turn to step, so nothing slides. It runs on the same
+   * machinery as a turn, with a straight line for the curve.
+   */
+  const strideOff = (goal: number, walk: number) => {
+    // Her body eases out of the pose it is in as the new stride comes in.
+    blendTo(STAND, 0.2);
+    gaitW = 0;
+    moveDir = facing;
+    const curve = lineOf(facing);
+    turn = {
+      to: facing,
+      originX: x,
+      curve,
+      c: 0,
+      since: 0,
+      looks: false,
+      round: false,
+      goal,
+      walk,
+      top: walk,
+      feet: treads(curve, false),
+    };
+  };
+
+  /**
    * Starts turning round to face the other way. With a `goal` she walks
    * on toward it once she is round; without one she comes to a stand.
    */
@@ -599,8 +673,6 @@ export const createDog = (scale: number) => {
       blendTo(STAND, 0.2);
     }
     const curve = curveOf(from, shape);
-    const stride = strideOf(gait);
-    const now = straight(from);
     turn = {
       to,
       originX: x,
@@ -615,31 +687,7 @@ export const createDog = (scale: number) => {
         moving && gait === RUN
           ? TURN_AT_A_RUN
           : Math.max(TURN_SPEED, walk * 1.25, hurry ? TURN_IN_A_HURRY : 0),
-      // Her feet start planted wherever they are standing.
-      feet: pose.feet.map((f, i) => {
-        const at = toeSpot(i, f.dx, f.side ?? 0, now);
-        const q = wrap(phase + gait.phases[i]!);
-        const tread: Tread = { at, step: null, q, home: false, up: f.lift };
-        if (q >= gait.duty) {
-          // In the air already, or about to be: it carries on to where it
-          // will come down on the curve.
-          const down = landing(curve, i, (1 - q) * stride);
-          // Mid-step, it keeps the swing it is in. `from` is where that
-          // swing would have had to start for the foot to be here now.
-          const e = Math.min(0.97, smooth((q - gait.duty) / (1 - gait.duty)));
-          tread.step = moving
-            ? {
-                from: {
-                  x: (at.x - down.x * e) / (1 - e),
-                  z: (at.z - down.z * e) / (1 - e),
-                },
-                to: down,
-                since: gait.duty,
-              }
-            : { from: at, to: down, since: q };
-        }
-        return tread;
-      }),
+      feet: treads(curve, moving),
     };
   };
 
@@ -730,7 +778,10 @@ export const createDog = (scale: number) => {
 
     // She drops a little and reaches with her head as she comes round.
     const stridden = gait.body(wrap(phase));
-    const lean = Math.sin(Math.PI * clamp(t.c / t.curve.length, 0, 1));
+    const lean =
+      t.curve.length > 0
+        ? Math.sin(Math.PI * clamp(t.c / t.curve.length, 0, 1))
+        : 0;
     const made: Pose = {
       feet,
       body: {
@@ -806,12 +857,17 @@ export const createDog = (scale: number) => {
     if (speed === 0 && gaitW === 0) {
       gait = !backing && away > runFrom ? RUN : WALK;
       phase = 0;
+      if (!backing) {
+        // Sets off on planted feet. Backing up is only ever a shuffle.
+        strideOff(goal, walkSpeed);
+        return false;
+      }
     } else if (gait === WALK && !backing && away > runFrom * 1.5) {
-      // Far to go: break into a run, gathering herself from the walk.
-      blendTo(STAND, 0.2);
+      // Far to go: break into a run.
       gait = RUN;
       phase = 0;
-      gaitW = 0;
+      strideOff(goal, walkSpeed);
+      return false;
     }
     moveDir = dir;
     const running = gait === RUN;
@@ -1485,8 +1541,8 @@ export const createDog = (scale: number) => {
     let acted = perform(pose);
 
     // Awake with nothing to do, she watches the pointer as it moves about:
-    // head up or down toward it, and turned back over her shoulder when it
-    // is behind her.
+    // head up or down toward it, and turned a little your way when it is
+    // above her. Once it is well behind her she lets it go.
     const watching =
       visible &&
       !calm &&
@@ -1503,12 +1559,17 @@ export const createDog = (scale: number) => {
       const eyesY = px(GROUND - nose.y) + px(6);
       const ahead = (pointerX - eyesX) * facing;
       const rise = Math.atan2(pointerY - eyesY, Math.max(50, Math.abs(ahead)));
-      gazeTo = {
-        lead: 100 * smooth((20 - ahead) / 110),
-        head: -clamp(((rise * 180) / Math.PI) * 0.6, -12, 30),
-      };
-      // Something moving catches her ear.
-      if (pointerMoved) perkUntil = Math.max(perkUntil, clock + 0.5);
+      if (ahead < -GAZE_BEHIND) lostBehind = true;
+      else if (ahead > -GAZE_AGAIN) lostBehind = false;
+      if (lostBehind) gazeTo = { lead: 0, head: 0 };
+      else {
+        gazeTo = {
+          lead: 38 * smooth((20 - ahead) / 55),
+          head: -clamp(((rise * 180) / Math.PI) * 0.6, -12, 30),
+        };
+        // Something moving catches her ear.
+        if (pointerMoved) perkUntil = Math.max(perkUntil, clock + 0.5);
+      }
     } else gazeTo = { lead: 0, head: 0 };
     gaze.lead += (gazeTo.lead - gaze.lead) * Math.min(1, dt * 6);
     gaze.head += (gazeTo.head - gaze.head) * Math.min(1, dt * 7);
