@@ -47,6 +47,8 @@ export type Body = {
    * Bending the neck down and nodding back up lays the head down level.
    */
   nod?: number;
+  /** How far the mouth is open, in degrees at the hinge of the jaw. */
+  jaw?: number;
 };
 
 /** Feet in the order near hind, near front, far hind, far front. */
@@ -291,6 +293,122 @@ export const STRETCH: Pose = {
   },
 };
 
+/** A play bow: elbows down, rump and tail up, looking right at you. */
+export const BOW: Pose = {
+  feet: [HIND_REST, foot(11, 0, 10), HIND_REST, foot(13, 0, 10)],
+  body: {
+    x: -2,
+    y: 4.6,
+    pitch: 19,
+    head: -34,
+    ear: 4,
+    tail: 30,
+    tailCurl: 3,
+  },
+};
+
+/** Sitting up on her haunches with her front paws tucked at her chest. */
+export const BEG: Pose = {
+  feet: [
+    foot(24, 0, 8, 90),
+    foot(-6, 27, 105),
+    foot(26, 0, 8, 90),
+    foot(-3, 29, 100),
+  ],
+  body: {
+    x: -2,
+    y: 4.2,
+    pitch: -62,
+    head: 52,
+    ear: 0,
+    tail: 56,
+    tailCurl: -3.5,
+  },
+};
+
+/** Sitting, with one front paw held up to be shaken. */
+export const PAW: Pose = {
+  feet: [SIT.feet[0]!, foot(10, 14, 48), SIT.feet[2]!, FRONT_REST],
+  body: { ...SIT.body, x: 1.6, pitch: -30, head: 22 },
+};
+
+/** Up on her hind legs, front paws reaching for something overhead. */
+export const REAR: Pose = {
+  feet: [
+    foot(12, 0, HIND_PAW, 40),
+    foot(2, 26, 60),
+    foot(14, 0, HIND_PAW, 40),
+    foot(7, 31, 50),
+  ],
+  body: {
+    x: -6,
+    y: -1,
+    pitch: -56,
+    head: 30,
+    ear: 0,
+    tail: 22,
+    tailCurl: 1,
+  },
+};
+
+/** Lying flat with her hind legs stretched out behind her. */
+export const SPLOOT: Pose = {
+  feet: [
+    foot(-27, 0.4, 174, 84),
+    foot(13.5, 0.2, 5),
+    foot(-24, 0.4, 174, 84),
+    foot(15.5, 0.2, 5),
+  ],
+  body: { ...LIE.body, x: -1, y: 14.8, pitch: -3, tail: 6 },
+};
+
+/** Lying awake with her chin down on her paws. */
+export const CHIN: Pose = {
+  feet: REST.feet,
+  body: { ...REST.body, tail: -44, tailCurl: 1.5 },
+};
+
+/** Nose to the ground, following a smell. */
+export const SNIFF: Pose = {
+  feet: STAND_FEET,
+  body: { ...STAND_BODY, y: 0.8, pitch: 5, head: 66, nod: -6, tail: 8 },
+};
+
+/** Told off: low, ears back, tail tucked. */
+export const COWER: Pose = {
+  feet: STAND_FEET,
+  body: {
+    x: 0,
+    y: 3,
+    pitch: 3,
+    head: 34,
+    nod: -14,
+    ear: -8,
+    tail: -62,
+    tailCurl: -3,
+  },
+};
+
+/** Braced and leaning back, head low, to pull on something. */
+export const TUG: Pose = {
+  feet: [
+    foot(4, 0, HIND_PAW, 10),
+    foot(5, 0, 24),
+    foot(2, 0, HIND_PAW, 10),
+    foot(7, 0, 24),
+  ],
+  body: {
+    x: -4,
+    y: 3,
+    pitch: 5,
+    head: 48,
+    nod: 6,
+    ear: 0,
+    tail: 4,
+    tailCurl: 0,
+  },
+};
+
 /** A pose part of the way from a to b. */
 export const mix = (a: Pose, b: Pose, t: number): Pose => ({
   feet: a.feet.map((f, i) => {
@@ -313,6 +431,7 @@ export const mix = (a: Pose, b: Pose, t: number): Pose => ({
     tailCurl: lerp(a.body.tailCurl, b.body.tailCurl, t),
     roll: lerp(a.body.roll ?? 0, b.body.roll ?? 0, t),
     nod: lerp(a.body.nod ?? 0, b.body.nod ?? 0, t),
+    jaw: lerp(a.body.jaw ?? 0, b.body.jaw ?? 0, t),
   },
 });
 
@@ -357,6 +476,28 @@ export const WALK: Gait = {
     ear: 2.5 * Math.sin(TAU * p - 0.6) + 1.5 * Math.sin(2 * TAU * p - 2.4),
     tail: 3 + 4 * Math.sin(TAU * p + 1),
     tailCurl: 1.5 * Math.sin(TAU * p - 0.4),
+  }),
+};
+
+/**
+ * A trot: the legs move in diagonal pairs, quick and springy. It is how
+ * she gets about when she has somewhere to be but is not in a rush.
+ */
+export const TROT: Gait = {
+  sweep: 15,
+  duty: 0.5,
+  phases: [0, 0.5, 0.5, 0],
+  lift: [3.5, 3],
+  curl: [46, 30],
+  reach: [0.6, 0.6],
+  body: (p) => ({
+    x: 0,
+    y: 0.5 * Math.cos(2 * TAU * (p - 0.1)),
+    pitch: 0.45 * Math.sin(2 * TAU * p + 1.4),
+    head: -3 + 0.8 * Math.sin(2 * TAU * p - 0.6),
+    ear: 6 + 5 * Math.sin(2 * TAU * (p - 0.22)),
+    tail: 10 + 3 * Math.sin(TAU * p + 1),
+    tailCurl: 1 + 1.2 * Math.sin(TAU * p - 0.4),
   }),
 };
 
@@ -813,14 +954,29 @@ const TORSO_POINTS: Pts = [
   [28.6, 38.5], [26.9, 34], [27.6, 31],
 ];
 // prettier-ignore
-/** Thick neck, rounded skull, a clear stop and a medium, blunt muzzle. */
+/**
+ * Thick neck, rounded skull, a clear stop and a medium, blunt muzzle. The
+ * outline runs in along the lips to the corner of the mouth and out again,
+ * so the mouth can open. Shut, the two lips lie over one another.
+ */
 const HEAD_POINTS: Pts = [
   [72, 30], [76.5, 26.1], [79.4, 24], [81.6, 21.4], [84, 18], [87, 14],
   [90, 10.6], [94, 8.8], [98, 8.6], [101.3, 10.2], [103, 12.8], [106, 14.2],
-  [109.4, 15], [111.6, 15.6], [112.9, 16.8], [113, 18.6], [111.6, 20], [109, 20.9],
+  [109.4, 15], [111.6, 15.6], [112.9, 16.8], [113.1, 18.1],
+  [112.5, 18.9], [103.4, 19.7], [112.3, 18.5],
+  [111.6, 20], [109, 20.9],
   [106, 21.8], [102.8, 23.2], [99.5, 25.6], [97, 29.5], [95.2, 34], [93.6, 38],
   [91.6, 41.4], [88.5, 43.5], [83, 42], [78, 36],
 ];
+/** The corner of the mouth, where the lower jaw hinges. */
+const JAW: Pt = { x: 103.4, y: 19.7 };
+/**
+ * How much of the opening of the jaw each head point takes: all of it
+ * along the lower lip and chin, some where the skin of the throat pulls.
+ */
+const HEAD_JAW = HEAD_POINTS.map((_, i) =>
+  i >= 18 && i <= 21 ? 1 : i === 22 ? 0.4 : 0,
+);
 // prettier-ignore
 /** A folded ear: lifts a little at the base, then lies back along the neck. */
 const EAR_POINTS: Pts = [
@@ -838,9 +994,14 @@ const HEAD_BEND = HEAD_POINTS.map(([x, y]) =>
 /** How much of a nod each head point takes: only the skull and muzzle. */
 const HEAD_NOD = HEAD_BEND.map((share) => smooth((share - 0.6) / 0.4));
 
-/** Lays a point of the head where the nod and the neck bend put it. */
-const poseHead = (p: Pt, body: Body, bend = 1, nod = 1): Pt =>
-  turn(turn(p, SKULL, (body.nod ?? 0) * nod), NECK, body.head * bend);
+/**
+ * Lays a point of the head where the nod and the neck bend put it, and
+ * drops it with the lower jaw by as much as it belongs to it (`jaw`).
+ */
+const poseHead = (p: Pt, body: Body, bend = 1, nod = 1, jaw = 0): Pt => {
+  const open = jaw && body.jaw ? turn(p, JAW, body.jaw * jaw) : p;
+  return turn(turn(open, SKULL, (body.nod ?? 0) * nod), NECK, body.head * bend);
+};
 
 // How thick each part is, front to back of the screen.
 /** Half the width of the body, side to side. */
@@ -1276,7 +1437,9 @@ export const draw = ({ feet, body }: Pose, view: View = RIGHT): Drawing => {
   const seen = headView(body, view);
   const head = HEAD_POINTS.map(([x, y], i) => {
     const share = HEAD_BEND[i]!;
-    const bent = ride(poseHead({ x, y }, body, share, HEAD_NOD[i]));
+    const bent = ride(
+      poseHead({ x, y }, body, share, HEAD_NOD[i], HEAD_JAW[i]),
+    );
     return {
       ...seen(bent, share, 0),
       fore: 1,

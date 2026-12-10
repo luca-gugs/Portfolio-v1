@@ -23,10 +23,64 @@ html {
   }
 }
 
+/* Moving between pages: the old one slides a little way off and fades,
+   and the new one comes in after it. The homepage is on the left, so
+   going back to it slides the other way (see components/page-shift.ts). */
+html.page-leaving .page-shift,
+html.page-leaving .dachshund,
+html.page-leaving .dog-ball,
+html.page-leaving .dog-bed,
+html.page-leaving .dog-treat,
+html.page-leaving .dog-zzz,
+html.page-leaving .dog-say {
+  opacity: 0;
+  translate: -18px 0;
+  transition:
+    opacity 0.15s ease-in,
+    translate 0.15s ease-in;
+}
+html.page-leaving[data-shift="back"] .page-shift,
+html.page-leaving[data-shift="back"] .dachshund,
+html.page-leaving[data-shift="back"] .dog-ball,
+html.page-leaving[data-shift="back"] .dog-bed,
+html.page-leaving[data-shift="back"] .dog-treat,
+html.page-leaving[data-shift="back"] .dog-zzz,
+html.page-leaving[data-shift="back"] .dog-say {
+  translate: 18px 0;
+}
+/* The dog is not on the new page yet: she runs in. Her bed is. */
+html.page-arriving .page-shift,
+html.page-arriving .dog-bed {
+  animation: page-in 0.3s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+html.page-arriving[data-shift="back"] .page-shift,
+html.page-arriving[data-shift="back"] .dog-bed {
+  animation-name: page-in-back;
+}
+html.page-leaving body,
+html.page-arriving body {
+  overflow-x: clip;
+}
+@keyframes page-in {
+  from {
+    opacity: 0;
+    translate: 18px 0;
+  }
+}
+@keyframes page-in-back {
+  from {
+    opacity: 0;
+    translate: -18px 0;
+  }
+}
+
 /* The dog, its ball and the small things around it
    (see components/Dachshund.tsx) */
 .dachshund,
 .dog-ball,
+.dog-bed,
+.dog-treat,
+.dog-bark,
 .dog-specks i,
 .dog-zzz,
 .dog-say {
@@ -41,10 +95,15 @@ html {
   -webkit-tap-highlight-color: transparent;
 }
 .dachshund,
-.dog-ball {
+.dog-ball,
+.dog-bed,
+.dog-treat {
   visibility: hidden;
 }
 .dachshund,
+.dog-bed,
+.dog-treat,
+.dog-bark,
 .dog-specks i,
 .dog-zzz,
 .dog-say {
@@ -63,13 +122,62 @@ html {
   pointer-events: auto;
   cursor: pointer;
 }
-/* Asleep: slow breathing. */
+/* Asleep: slow breathing. Awake and lying quiet, only just. */
 .dachshund.is-asleep svg {
   animation: dog-breathe 3.8s ease-in-out infinite;
 }
+.dachshund.is-resting svg {
+  animation: dog-breathe-awake 2.9s ease-in-out infinite;
+}
+
+/* Her bed, in two layers: the far rim behind her and the near lip in
+   front, so she lies in it and not on top of it. */
+.dog-bed {
+  display: block;
+  overflow: visible;
+}
+.dog-bed.is-rim {
+  z-index: 48;
+  fill: #d9d0bf;
+}
+.dog-bed.is-lip {
+  z-index: 51;
+  fill: #e9e2d4;
+}
+/* It can be dragged along the floor to somewhere else. */
+.dog-bed path {
+  pointer-events: inherit;
+  cursor: grab;
+  touch-action: none;
+}
+.dog-bed-held,
+.dog-bed-held .dog-bed path {
+  cursor: grabbing;
+}
+
+/* A biscuit. */
+.dog-treat {
+  z-index: 52;
+  width: 5px;
+  height: 4px;
+  border-radius: 2px;
+  background: #b98a4a;
+}
+
+/* Three short marks at her mouth each time she barks. */
+.dog-bark {
+  z-index: 53;
+  overflow: visible;
+  opacity: 0;
+  fill: none;
+  stroke: #111;
+  stroke-width: 1;
+  stroke-linecap: round;
+  transform-origin: 0 50%;
+}
 
 .dog-ball {
-  z-index: 51;
+  z-index: 52;
   border-radius: 50%;
   background: #e33;
   cursor: grab;
@@ -112,7 +220,7 @@ html {
 
 /* z's drifting up from its head while it naps. */
 .dog-zzz {
-  z-index: 52;
+  z-index: 53;
   visibility: hidden;
   font-family: var(--font-mono), ui-monospace, monospace;
   font-size: 9px;
@@ -140,7 +248,7 @@ html {
 
 /* What you are typing to the dog, in small letters above it. */
 .dog-say {
-  z-index: 52;
+  z-index: 53;
   bottom: 54px;
   white-space: pre;
   font-family: var(--font-mono), ui-monospace, monospace;
@@ -190,6 +298,11 @@ html {
     transform: scaleY(1.035);
   }
 }
+@keyframes dog-breathe-awake {
+  50% {
+    transform: scaleY(1.014);
+  }
+}
 @keyframes dog-zzz {
   0% {
     transform: translate(0, 0) scale(0.6);
@@ -218,6 +331,7 @@ html {
 
 @media (prefers-reduced-motion: reduce) {
   .dachshund.is-asleep svg,
+  .dachshund.is-resting svg,
   .dog-say .caret {
     animation: none;
   }
@@ -239,6 +353,9 @@ html {
 @media print {
   .dachshund,
   .dog-ball,
+  .dog-bed,
+  .dog-treat,
+  .dog-bark,
   .dog-specks,
   .dog-zzz,
   .dog-say {
