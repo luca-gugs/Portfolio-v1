@@ -29,21 +29,34 @@ const LINGER_MS = 220;
 const MISSED_AFTER = 20;
 /** Most bits of dirt in the air at once. */
 const SPECKS = 8;
-/** Words offered, one at a time, when the pointer is over the dog. */
-const HINTS = [
-  "sit",
-  "fetch",
-  "roll over",
-  "come",
+/** The pocket guide is also a way to ask for a trick on touchscreens. */
+const TRICKS = [
+  "catch",
+  "zoomies",
   "paw",
-  "bed",
-  "dig",
-  "speak",
-  "stay",
+  "beg",
   "spin",
+  "speak",
+  "roll over",
+  "play dead",
+  "jump",
+  "stretch",
+  "sneeze",
+  "dig",
+  "sit",
+  "down",
+  "stand",
+  "stay",
+  "ok",
+  "come",
+  "fetch",
+  "drop it",
+  "sniff",
   "treat",
+  "bed",
   "nap",
 ];
+const HINT_MS = 2400;
 /** Where her bed was last left, kept from one visit to the next. */
 const BED_KEY = "honey-bed";
 /** The page her bed is on, and the one shown when there is no such page. */
@@ -85,11 +98,11 @@ const parts = (d: Drawing) => [
  *
  * Type a word anywhere on the page and she obeys: sit, down, stand, stay,
  * ok, come, fetch, drop it, roll over, dig, nap, paw, beg, spin, speak,
- * play dead, jump, bed, treat, zoomies, good girl, no. What you type shows
- * in small letters above her, and she knows her name.
+ * play dead, jump, bed, treat, zoomies, good girl, no, catch, sneeze.
+ * What you type shows in small letters above her, and she knows her name.
  *
- * Drag the ball and let go to throw it. Hold it over her head and she goes
- * up on her hind legs for it. Clicking her moves her to her next posture,
+ * Drag the ball and let go to throw it. Hold it high and she lines up
+ * for a catch. Clicking her moves her to her next posture,
  * pressing and holding means stay, and stroking her while she lies down
  * gets you her belly. Her bed can be dragged to wherever you want it.
  *
@@ -105,6 +118,7 @@ export const Dachshund = () => {
   const bedRimRef = useRef<SVGSVGElement>(null);
   const bedLipRef = useRef<SVGSVGElement>(null);
   const treatRef = useRef<HTMLDivElement>(null);
+  const guideRef = useRef<HTMLDivElement>(null);
   const barkRef = useRef<SVGSVGElement>(null);
   /** Every path of the dog, in drawing order. */
   const partRefs = useRef<(SVGPathElement | null)[]>([]);
@@ -120,6 +134,10 @@ export const Dachshund = () => {
     const lipEl = bedLipRef.current;
     const treatEl = treatRef.current;
     const barkEl = barkRef.current;
+    const guide = guideRef.current;
+    const trigger = guide?.querySelector("button");
+    const menu = guide?.querySelector("dialog");
+    if (!guide || !trigger || !menu) return;
     if (!wrap || !svg || !ballEl || !sayEl || !zzzEl || !specksEl) return;
     if (!rimEl || !lipEl || !treatEl || !barkEl) return;
     const saidEl = sayEl.querySelector(".said");
@@ -137,6 +155,7 @@ export const Dachshund = () => {
     /** What was last put on screen, so nothing is written twice. */
     const drawn: string[] = [];
     let barksSeen = 0;
+    let ready = false;
     let bedSaved = NaN;
 
     const move = (el: HTMLElement | SVGElement, x: number, up: number) => {
@@ -216,6 +235,14 @@ export const Dachshund = () => {
       }
 
       if (f.visible) dogX = f.x;
+      ready = f.visible && dogX > 0 && dogX < window.innerWidth;
+      if (!menu.open) {
+        guide.hidden = !ready;
+        guide.style.left = `${Math.min(
+          Math.max(dogX, 46),
+          window.innerWidth - 46,
+        )}px`;
+      }
       placeWords();
     };
 
@@ -301,20 +328,28 @@ export const Dachshund = () => {
 
     // Words typed anywhere on the page, shown above the dog as they go.
     let typed = "";
-    let hovering = false;
-    let hint = 0;
+    let hiding = 0;
+    const hideHint = () => {
+      window.clearTimeout(hiding);
+      guide.classList.remove("is-near");
+    };
+    const offerHint = () => {
+      window.clearTimeout(hiding);
+      if (!typed && !menu.open && !sayEl.classList.contains("is-on"))
+        guide.classList.add("is-near");
+    };
+    const fadeHint = () => {
+      window.clearTimeout(hiding);
+      hiding = window.setTimeout(hideHint, HINT_MS);
+    };
     let hearing = 0;
     let fading = 0;
     const showWords = () => {
       saidEl.textContent = typed;
-      // The rest of the phrase, or a word to try, shown faintly.
-      restEl.textContent = typed
-        ? finishPhrase(typed)
-        : hovering
-          ? HINTS[hint % HINTS.length]!
-          : "";
+      hideHint();
+      restEl.textContent = finishPhrase(typed);
       sayEl.classList.remove("is-heard", "is-missed");
-      sayEl.classList.toggle("is-on", typed !== "" || hovering);
+      sayEl.classList.toggle("is-on", typed !== "");
       placeWords();
     };
     const hear = () => {
@@ -332,15 +367,62 @@ export const Dachshund = () => {
       sayEl.classList.add(command ? "is-heard" : "is-missed");
       window.clearTimeout(fading);
       fading = window.setTimeout(() => {
-        if (typed === "") sayEl.classList.toggle("is-on", hovering);
-        if (typed === "" && hovering) showWords();
+        if (typed === "") sayEl.classList.remove("is-on");
       }, SAID_FOR_MS);
     };
+    // Freeze the guide at the spot where it opened so a moving dog
+    // never pulls a button out from under a finger.
+    const closeGuide = () => {
+      if (!menu.open) return;
+      menu.close();
+      trigger.setAttribute("aria-expanded", "false");
+      hideHint();
+      wake();
+    };
+    const openGuide = () => {
+      if (menu.open) return closeGuide();
+      if (!ready) return;
+      window.clearTimeout(hearing);
+      typed = "";
+      showWords();
+      guide.style.setProperty("--guide-x", `${dogX}px`);
+      menu.show();
+      trigger.setAttribute("aria-expanded", "true");
+    };
+    const choose = (e: MouseEvent) => {
+      const button =
+        e.target instanceof Element ? e.target.closest("button") : null;
+      if (!button) return;
+      closeGuide();
+      if (button.value) {
+        typed = button.value;
+        showWords();
+        hear();
+      }
+    };
+    const dismiss = (e: Event) => {
+      if (e.target instanceof Node && !guide.contains(e.target)) closeGuide();
+    };
     const onKey = (e: KeyboardEvent) => {
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (
+        e.defaultPrevented ||
+        e.isComposing ||
+        e.metaKey ||
+        e.ctrlKey ||
+        e.altKey
+      )
+        return;
       const el = e.target instanceof HTMLElement ? e.target : null;
       if (el && (el.isContentEditable || el.closest("input, textarea, select")))
         return;
+      if (e.key === "?" && ready && !e.repeat) {
+        e.preventDefault();
+        openGuide();
+        return;
+      }
+      if (menu.open && e.key === "Escape") return closeGuide();
+      if ((e.key === "Enter" || e.key === " ") && el?.closest("button")) return;
+      if (menu.open && /^[a-z]$/i.test(e.key)) closeGuide();
       if (e.key === "Escape" || e.key === "Backspace") {
         if (typed === "") return;
         typed = e.key === "Escape" ? "" : typed.slice(0, -1);
@@ -370,7 +452,11 @@ export const Dachshund = () => {
 
     // She watches the pointer, so she needs to know where it is.
     const onPointer = (e: PointerEvent) => {
-      poke(() => dog.pointer(e.clientX, window.innerHeight - e.clientY));
+      // Update the target for the next frame. A high-polling mouse can
+      // send many more events than we can usefully simulate or draw.
+      if (guide.contains(e.target as Node)) return;
+      dog.pointer(e.clientX, window.innerHeight - e.clientY);
+      wake();
     };
 
     // A pointer resting on a link to another page: she can tell you are
@@ -392,6 +478,8 @@ export const Dachshund = () => {
     // side with her on it, so she runs in from that side to catch up.
     let moved = false;
     const onRouteStart = (url: string) => {
+      closeGuide();
+      hideHint();
       moved = leavesPage(url);
     };
     const onRouteDone = (url: string) => {
@@ -422,43 +510,60 @@ export const Dachshund = () => {
     };
 
     // A click on the dog, a press and hold, or a stroke.
-    let pressed = false;
+    let pressed: number | null = null;
     let held = false;
     let holding = 0;
-    const onDogDown = (e: PointerEvent) => {
-      // Only a plain press: a right click is for the menu.
-      if (e.button !== 0 || e.ctrlKey) return;
-      pressed = true;
-      held = false;
+    let stroke = 0;
+    let lastTouch = { x: 0, y: 0 };
+    const cancelPress = () => {
       window.clearTimeout(holding);
+      pressed = null;
+    };
+    const onDogDown = (e: PointerEvent) => {
+      if (e.button !== 0 || e.ctrlKey || !e.isPrimary) return;
+      pressed = e.pointerId;
+      svg.setPointerCapture(e.pointerId);
+      held = false;
+      stroke = 0;
+      lastTouch = { x: e.clientX, y: e.clientY };
       holding = window.setTimeout(() => {
         held = true;
         poke(() => dog.command("stay", window.innerWidth));
       }, HOLD_MS);
     };
-    const onDogUp = () => {
-      window.clearTimeout(holding);
-      if (pressed && !held) poke(() => dog.tap());
-      pressed = false;
+    const onDogUp = (e: PointerEvent) => {
+      if (pressed !== e.pointerId) return;
+      cancelPress();
+      if (!held && stroke < 6) {
+        poke(() => dog.tap());
+        offerHint();
+        fadeHint();
+      }
     };
-    const onDogEnter = (e: PointerEvent) => {
+    const onDogEnter = () => {
       poke(() => dog.notice());
-      // With a mouse over it, a word to try is offered.
-      if (e.pointerType !== "mouse") return;
-      hovering = true;
-      hint += 1;
-      if (typed === "") showWords();
+      offerHint();
     };
     const onDogMove = (e: PointerEvent) => {
-      if (e.pointerType !== "mouse" || pressed) return;
-      const far = Math.hypot(e.movementX, e.movementY);
-      if (far > 0) poke(() => dog.pet(far));
-    };
-    const onDogLeave = () => {
-      window.clearTimeout(holding);
-      pressed = false;
-      hovering = false;
-      if (typed === "" && !sayEl.classList.contains("is-heard")) showWords();
+      if (pressed === e.pointerId) {
+        const far = Math.hypot(
+          e.clientX - lastTouch.x,
+          e.clientY - lastTouch.y,
+        );
+        lastTouch = { x: e.clientX, y: e.clientY };
+        stroke += far;
+        if (stroke < 6 || held) return;
+        window.clearTimeout(holding);
+        // Keep contact through the little gaps between her paws.
+        if (
+          Math.abs(e.clientX - dogX) <= WIDTH / 2 + 6 &&
+          window.innerHeight - e.clientY < 54
+        )
+          poke(() => dog.pet(far));
+      } else if (e.pointerType === "mouse" && pressed === null) {
+        const far = Math.hypot(e.movementX, e.movementY);
+        if (far > 0) poke(() => dog.pet(far));
+      }
     };
 
     // Dragging the ball, and how fast it was moving when let go. The drag
@@ -504,7 +609,11 @@ export const Dachshund = () => {
       window.removeEventListener("pointermove", onBallMove);
       window.removeEventListener("pointerup", onBallUp);
       window.removeEventListener("pointercancel", onBallUp);
-      const from = trail[0];
+      // Letting go after holding still is a drop, even after a fast drag.
+      const from =
+        e.type === "pointercancel"
+          ? undefined
+          : trail.find((p) => e.timeStamp - p.t < 90);
       const to = trail[trail.length - 1];
       const seconds = from && to ? (to.t - from.t) / 1000 : 0;
       poke(() => {
@@ -548,6 +657,12 @@ export const Dachshund = () => {
       poke(() => dog.bedRelease());
     };
 
+    trigger.addEventListener("click", openGuide);
+    menu.addEventListener("click", choose);
+    guide.addEventListener("pointerenter", offerHint);
+    guide.addEventListener("pointerleave", fadeHint);
+    document.addEventListener("pointerdown", dismiss);
+    document.addEventListener("focusin", dismiss);
     window.addEventListener("keydown", onKey);
     window.addEventListener("pointermove", onPointer, { passive: true });
     window.addEventListener("pointerdown", onPointer, { passive: true });
@@ -561,8 +676,8 @@ export const Dachshund = () => {
     svg.addEventListener("pointerdown", onDogDown);
     svg.addEventListener("pointerup", onDogUp);
     svg.addEventListener("pointermove", onDogMove);
-    svg.addEventListener("pointerleave", onDogLeave);
-    svg.addEventListener("pointercancel", onDogLeave);
+    svg.addEventListener("pointerleave", fadeHint);
+    svg.addEventListener("pointercancel", cancelPress);
     ballEl.addEventListener("pointerdown", onBallDown);
     rimEl.addEventListener("pointerdown", onBedDown);
     lipEl.addEventListener("pointerdown", onBedDown);
@@ -575,6 +690,13 @@ export const Dachshund = () => {
       window.clearTimeout(holding);
       window.clearTimeout(lingering);
       cancelAnimationFrame(raf);
+      window.clearTimeout(hiding);
+      trigger.removeEventListener("click", openGuide);
+      menu.removeEventListener("click", choose);
+      guide.removeEventListener("pointerenter", offerHint);
+      guide.removeEventListener("pointerleave", fadeHint);
+      document.removeEventListener("pointerdown", dismiss);
+      document.removeEventListener("focusin", dismiss);
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("pointermove", onPointer);
       window.removeEventListener("pointerdown", onPointer);
@@ -588,8 +710,8 @@ export const Dachshund = () => {
       svg.removeEventListener("pointerdown", onDogDown);
       svg.removeEventListener("pointerup", onDogUp);
       svg.removeEventListener("pointermove", onDogMove);
-      svg.removeEventListener("pointerleave", onDogLeave);
-      svg.removeEventListener("pointercancel", onDogLeave);
+      svg.removeEventListener("pointerleave", fadeHint);
+      svg.removeEventListener("pointercancel", cancelPress);
       ballEl.removeEventListener("pointerdown", onBallDown);
       rimEl.removeEventListener("pointerdown", onBedDown);
       lipEl.removeEventListener("pointerdown", onBedDown);
@@ -673,6 +795,32 @@ export const Dachshund = () => {
         <span>z</span>
         <span>z</span>
         <span>z</span>
+      </div>
+      <div ref={guideRef} className="dog-guide" hidden>
+        <button
+          type="button"
+          aria-label="Honey’s tricks"
+          aria-expanded="false"
+          aria-haspopup="dialog"
+        >
+          tricks <kbd>?</kbd>
+        </button>
+        <dialog aria-label="Honey’s tricks">
+          <header>
+            <strong>Honey</strong>
+            <button type="button" aria-label="Close tricks">
+              ×
+            </button>
+          </header>
+          <div>
+            {TRICKS.map((word) => (
+              <button type="button" key={word} value={word}>
+                {word}
+              </button>
+            ))}
+          </div>
+          <p>Hold the ball high, then let go.</p>
+        </dialog>
       </div>
       <div ref={sayRef} aria-hidden="true" className="dog-say">
         <span className="said" />

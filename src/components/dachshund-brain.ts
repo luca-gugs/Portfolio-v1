@@ -10,7 +10,6 @@ import {
   BEG,
   BOW,
   CENTER_X,
-  CHIN,
   COWER,
   DIG,
   DROP,
@@ -20,8 +19,8 @@ import {
   LIE,
   PAW,
   PICKUP,
+  POINT,
   REAR,
-  REST,
   ROLLED,
   RUN,
   SIT,
@@ -51,8 +50,11 @@ import {
   type Spot,
   type View,
 } from "./dachshund-rig";
+import { AT_CATCH, CATCH, leap } from "./honey-catch";
 
 export type Command =
+  | "sneeze"
+  | "catch"
   | "sit"
   | "down"
   | "stand"
@@ -127,11 +129,13 @@ export type Frame = {
   wakeIn: number;
 };
 
-/** "rest" is asleep tucked up, "sprawl" is asleep on her back. */
-type Posture = "stand" | "sit" | "lie" | "rest" | "sprawl";
-const sleeps = (p: Posture) => p === "rest" || p === "sprawl";
+type Posture = "stand" | "sit" | "lie" | "sprawl";
+const sleeps = (p: Posture) => p === "sprawl";
 /** Things it does on the spot, layered over a pose. */
 type Act =
+  | "sneeze"
+  | "toss"
+  | "catch"
   | "chew"
   | "wiggle"
   | "dig"
@@ -164,6 +168,8 @@ type Step =
       nose?: boolean;
       /** The spot may be off the edge of the screen. */
       free?: boolean;
+      /** Back into view before turning when recalled at the edge. */
+      backIn?: boolean;
       /** She does not stop there: it is only somewhere to run past. */
       through?: boolean;
       /** The spot can move while she is on her way, and she goes after it. */
@@ -175,9 +181,18 @@ type Step =
   | { kind: "turn"; hurry?: boolean; shape?: Shape; begun?: boolean }
   | { kind: "do"; what: () => void }
   | { kind: "chase" }
+  | { kind: "intercept"; until: number; launched?: boolean }
   | { kind: "take" }
   | { kind: "letGo"; gently?: boolean }
-  | { kind: "watch"; mode?: "stand" | "bow" | "rear"; since?: number }
+  | {
+      kind: "watch";
+      mode: "stand" | "bow" | "rear" | "point";
+      since: number;
+      /** How long she has been reaching on this particular offer. */
+      reach: number;
+      hand: { x: number; y: number };
+      high?: number;
+    }
   | { kind: "wait"; time: number }
   | { kind: "wag"; time: number }
   | { kind: "act"; act: Act; time: number; t?: number; done?: number };
@@ -186,7 +201,6 @@ const POSES: Record<Posture, Pose> = {
   stand: STAND,
   sit: SIT,
   lie: LIE,
-  rest: REST,
   sprawl: SPRAWL,
 };
 
@@ -262,19 +276,19 @@ const LEG_ORDER = [0, 3, 2, 1];
 
 /** Seconds to get from one posture to another. */
 const postureTime = (from: Posture, to: Posture) => {
-  if (to === "rest") return 1.3;
   // Onto her back and off it again is a roll.
   if (to === "sprawl") return 1;
   if (from === "sprawl") return 0.9;
-  if (from === "rest" && to === "lie") return 0.5;
   const pair = [from, to];
-  if (pair.includes("lie") || pair.includes("rest"))
-    return pair.includes("sit") ? 0.6 : 0.75;
+  if (pair.includes("lie")) return pair.includes("sit") ? 0.6 : 0.75;
   return 0.5;
 };
 
 /** Words the dog knows, with spaces removed. Longest match wins. */
 const WORDS: Record<string, Command> = {
+  sneeze: "sneeze",
+  catch: "catch",
+  toss: "catch",
   sit: "sit",
   down: "down",
   liedown: "down",
@@ -342,6 +356,8 @@ const WORDS: Record<string, Command> = {
 /** How the words are offered back as you type, most useful first. */
 export const PHRASES = [
   "sit",
+  "sneeze",
+  "catch",
   "stay",
   "stand",
   "down",
@@ -1144,9 +1160,10 @@ export const createDog = (scale: number) => {
 
   const moveBall = (dt: number) => {
     if (ball.state !== "loose" || ball.still) return;
-    ball.vy -= GRAVITY * dt;
+    // Use the same parabola that she uses to judge an incoming throw.
     ball.x += ball.vx * dt;
-    ball.y += ball.vy * dt;
+    ball.y += (ball.vy - 0.5 * GRAVITY * dt) * dt;
+    ball.vy -= GRAVITY * dt;
     const right = width - BALL_RADIUS;
     if (ball.x < BALL_RADIUS) {
       ball.x = BALL_RADIUS;
@@ -1156,11 +1173,17 @@ export const createDog = (scale: number) => {
       ball.vx = -Math.abs(ball.vx) * 0.6;
     }
     if (ball.y <= BALL_RADIUS) {
+      // Rewind to contact before applying restitution. Counting the time
+      // below the floor as part of the fall adds energy on slow frames.
+      const impact = Math.sqrt(
+        Math.max(0, ball.vy ** 2 + 2 * GRAVITY * (ball.y - BALL_RADIUS)),
+      );
+      const after = clamp((-ball.vy - impact) / GRAVITY, 0, dt);
       ball.y = BALL_RADIUS;
       if (waiting) arrive();
-      if (ball.vy < -90) {
-        // Enough fall left in it to bounce.
-        ball.vy = -ball.vy * 0.55;
+      if (impact > 90) {
+        ball.vy = impact * 0.55 - GRAVITY * after;
+        ball.y += (ball.vy + 0.5 * GRAVITY * after) * after;
         ball.vx *= 0.85;
       } else {
         // Rolling: slow to a stop.
@@ -1172,6 +1195,36 @@ export const createDog = (scale: number) => {
         }
       }
     }
+  };
+
+  const reach = mouthOf(AT_CATCH);
+  const catchPoint = () => ({
+    x: x + facing * px(reach.x - CENTER_X),
+    y: px(GROUND - reach.y) + CATCH.height + onBed(),
+  });
+
+  // Solve for the descending crossing of her reach. A fast passing ball
+  // or one that will hit a wall first is better chased on foot.
+  const timeToCatch = () => {
+    if (
+      turn !== null ||
+      posture !== "stand" ||
+      gaitW > 0 ||
+      Math.abs(ball.vx) > 360
+    )
+      return null;
+    const target = catchPoint();
+    const disc = ball.vy ** 2 + 2 * GRAVITY * (ball.y - target.y);
+    if (disc <= 0) return null;
+    const time = (ball.vy + Math.sqrt(disc)) / GRAVITY;
+    const at = ball.x + time * ball.vx;
+    return time >= CATCH.flight &&
+      time < 1.3 &&
+      at >= BALL_RADIUS &&
+      at <= width - BALL_RADIUS &&
+      Math.abs(at - target.x) <= 7
+      ? time
+      : null;
   };
 
   const lookAtBall = () => {
@@ -1198,7 +1251,12 @@ export const createDog = (scale: number) => {
     bed.here && bed.state !== "hauled"
       ? BED_LIFT * smooth((54 - Math.abs(x - bed.x)) / 32)
       : 0;
-  const inBed = () => onBed() > BED_LIFT * 0.9 && posture !== "stand";
+  // The cushion lifts her even at the edge. Leave room for both ends of
+  // her silhouette before she settles down for a nap.
+  const inBed = () =>
+    bedIn() &&
+    posture !== "stand" &&
+    Math.abs(x - bed.x) <= (BED_WIDE - span) / 2;
   /** The furthest either way that the middle of her bed can go. */
   const bedRoom = (at: number) =>
     clamp(
@@ -1272,8 +1330,10 @@ export const createDog = (scale: number) => {
     { kind: "pose", pose: STAND, time: 0.22 },
   ];
 
-  const fetchSteps = (): Step[] => [
-    ...pickUpSteps(),
+  const fetchSteps = (intercept: number | null = null): Step[] => [
+    ...(intercept === null
+      ? pickUpSteps()
+      : [{ kind: "intercept", until: intercept } as const]),
     // Bring it back to where it was thrown from.
     {
       kind: "go",
@@ -1305,6 +1365,33 @@ export const createDog = (scale: number) => {
         : [{ kind: "letGo" }, ...steps];
 
   // Things it does off its own bat, and when told to.
+  const sneeze = (): Step => ({ kind: "act", act: "sneeze", time: 1.65 });
+
+  const tossSteps = (): Step[] => [
+    ...(ball.state === "carried" ? [] : pickUpSteps()),
+    { kind: "posture", posture: "stand" },
+    { kind: "act", act: "toss", time: 0.46 },
+    {
+      kind: "do",
+      what: () => {
+        const target = catchPoint();
+        look = -24;
+        ball.state = "loose";
+        ball.still = false;
+        ball.vx = (target.x - ball.x) / CATCH.toss;
+        ball.vy = (target.y - ball.y) / CATCH.toss + (GRAVITY * CATCH.toss) / 2;
+      },
+    },
+    { kind: "intercept", until: CATCH.toss, launched: true },
+    { kind: "wag", time: 2 },
+    { kind: "wait", time: 0.48 },
+    { kind: "pose", pose: DROP, time: 0.3 },
+    { kind: "letGo" },
+    { kind: "pose", pose: BOW, time: 0.32 },
+    { kind: "wait", time: 1 },
+    { kind: "pose", pose: STAND, time: 0.4 },
+  ];
+
   const rollSteps = (): Step[] => [
     { kind: "posture", posture: "lie" },
     { kind: "pose", pose: ROLLED, time: 0.7 },
@@ -1344,6 +1431,7 @@ export const createDog = (scale: number) => {
       ...nosing(off(50, 150)),
       ...(Math.random() < 0.5 ? nosing(off(20, 60)) : []),
       { kind: "pose", pose: STAND, time: 0.4 },
+      ...(Math.random() < 0.16 ? [sneeze()] : []),
     ];
   };
   /** Over to the biscuit, a sniff, and it is gone. */
@@ -1419,14 +1507,12 @@ export const createDog = (scale: number) => {
   const napSteps = (seconds: number): Step[] => {
     napUntil = clock + seconds;
     nextTwitch = clock + between(5, 9);
-    // Tucked up with her chin on her paws, or flat on her back.
-    const how: Posture = Math.random() < 0.4 ? "sprawl" : "rest";
     return [
       // In her bed, if it is here and she is not in it already.
       ...(bedIn() && !inBed()
         ? intoBedSteps()
         : [{ kind: "posture", posture: "lie" } as const]),
-      { kind: "posture", posture: how },
+      { kind: "posture", posture: "sprawl" },
     ];
   };
   const chewSteps = (): Step[] => [
@@ -1481,13 +1567,25 @@ export const createDog = (scale: number) => {
     // before she does anything she has been asked to.
     const inView = clamp(x, EDGE, Math.max(EDGE, width - EDGE));
     const leads = steps[0]?.kind;
-    if (visible && !own && inView !== x && leads !== "go" && leads !== "chase")
+    if (
+      visible &&
+      !own &&
+      inView !== x &&
+      leads !== "go" &&
+      leads !== "chase"
+    ) {
+      // Still running out to collect her bed? Brake before turning so
+      // the sweep of the turn doesn't take her the rest of the way off.
+      const backIn = (inView - x) * facing < 0;
+      if (backIn) stop();
       steps.unshift({
+        backIn,
         kind: "go",
         to: inView + (x < inView ? 24 : -24),
         speed: BRISK,
         runFrom: 200,
       });
+    }
     const first = steps[0]?.kind;
     if (first !== "go" && first !== "chase") stop();
     // Cut short in the middle of something, she eases out of it.
@@ -1579,7 +1677,16 @@ export const createDog = (scale: number) => {
           moveToward(s.goal, s.speed, s.runFrom, 14, dt);
           return !turn && Math.abs(s.goal - x) < 40;
         }
-        if (!moveToward(s.goal, s.speed, s.runFrom, 14, dt)) return false;
+        if (
+          !moveToward(
+            s.goal,
+            s.speed,
+            s.runFrom,
+            s.backIn ? span * 1.5 : 14,
+            dt,
+          )
+        )
+          return false;
         stop();
         return true;
       case "turn":
@@ -1627,6 +1734,21 @@ export const createDog = (scale: number) => {
         if (!there) return false;
         stop();
         return true;
+      }
+      case "intercept": {
+        if (s.launched) s.launched = false;
+        else s.until -= dt;
+        if (s.until > 0) lookAtBall();
+        if (s.until > CATCH.lead) return false;
+        if (s.until < -CATCH.settle) {
+          acting = null;
+          if (ball.state === "carried") return true;
+          // A resize or a deflection can foil even a well-timed leap.
+          plan.splice(0, 1, ...pickUpSteps());
+          return false;
+        }
+        acting = { act: "catch", t: -s.until, left: CATCH.settle + s.until };
+        return false;
       }
       case "chase": {
         if (ball.state !== "loose") return false;
@@ -1681,42 +1803,58 @@ export const createDog = (scale: number) => {
       }
       case "watch": {
         if (ball.state !== "dragged") return true;
-        const mode = s.mode ?? "stand";
+        // The hand moving renews her interest. A still hand gets a
+        // moment of anticipation, then she plants her feet and waits.
+        if (Math.hypot(ball.x - s.hand.x, ball.y - s.hand.y) > 18) {
+          s.hand = { x: ball.x, y: ball.y };
+          s.reach = 0;
+          wagUntil = clock + 0.7;
+          excite(0.12);
+        }
+        if (s.mode !== "stand") s.reach += dt;
         const dx = ball.x - x;
         const ahead = dx * facing;
-        // Held up over her head she goes up on her hind legs after it, and
-        // held low in front of her she bows: throw it, throw it.
-        const want =
-          staying || posture !== "stand"
-            ? "stand"
-            : ahead > 8 && ahead < 100 && ball.y > 58
-              ? "rear"
-              : ahead > 34 && ahead < 170 && ball.y < 26
-                ? "bow"
-                : "stand";
-        s.since = want === mode ? 0 : (s.since ?? 0) + dt;
-        if (s.since > 0.22 && !blending() && !turn && gaitW === 0) {
+        // Wait out a throwing gesture. If the hand stays high, line up
+        // her muzzle with the ball. Leave some slack for a shaky hand.
+        s.high = ball.y > 90 && !calm && !staying ? (s.high ?? 0) + dt : 0;
+        const aim = clamp(x + ball.x - catchPoint().x, EDGE, width - EDGE);
+        const lineUp =
+          s.high > 0.36 &&
+          ahead >= -15 &&
+          Math.abs(aim - x) > (gaitW > 0 ? 1 : 5);
+        // If she could almost reach it she tries once. A higher ball
+        // gets just the front paw. She needs her hind legs for takeoff.
+        let want: typeof s.mode = "stand";
+        if (!staying && !calm && posture === "stand" && !lineUp) {
+          if (ahead > 8 && ahead < 42 && ball.y > 58) {
+            if (ball.y <= 90 && s.reach < 0.8) want = "rear";
+            if (ball.y > 90 && s.reach < 1.05) want = "point";
+          } else if (ahead > 34 && ahead < 170 && ball.y < 26 && s.reach < 1.45)
+            want = "bow";
+        }
+        s.since = want === s.mode ? 0 : s.since + dt;
+        if (s.since > 0.18 && !blending() && !turn && gaitW === 0) {
+          const poses = { rear: REAR, bow: BOW, point: POINT, stand: STAND };
+          const duration = want === "rear" || s.mode === "rear" ? 0.4 : 0.28;
           s.mode = want;
           s.since = 0;
-          blendTo(want === "rear" ? REAR : want === "bow" ? BOW : STAND, 0.3);
+          blendTo(poses[want], duration);
         }
-        wagUntil = clock + 0.3;
-        excite(dt * 0.6);
         lookAtBall();
-        if ((s.mode ?? "stand") !== "stand") return false;
+        if (s.mode !== "stand") return false;
         if (!staying && !standUp()) return false;
+        if (lineUp) {
+          moveToward(aim, BRISK, 150, 50, dt, true);
+          return false;
+        }
         // Off the edge of the screen on some errand, she comes back for it.
-        const inView = clamp(
-          x,
-          EDGE + 20,
-          Math.max(EDGE + 20, width - EDGE - 20),
-        );
+        const inView = clamp(x, EDGE, Math.max(EDGE, width - EDGE));
         if (!staying && inView !== x) {
           moveToward(inView, BRISK, 200, 14, dt);
           return false;
         }
         relax(dt);
-        if (!staying && Math.abs(dx) > 26) turnTo(dx > 0 ? 1 : -1);
+        if (!staying && ahead < -15) turnTo(dx > 0 ? 1 : -1);
         return false;
       }
     }
@@ -1800,7 +1938,6 @@ export const createDog = (scale: number) => {
           ["nap", night ? 5 : 2.5, () => napSteps(between(35, 75))],
           ["ask", ballAbout && company ? 1.6 : 0, askSteps],
           ["glance", 1.5, glance],
-          ["chin", 1.5, hold(CHIN, 0.7)],
           ["sploot", 1.2, hold(SPLOOT, 0.8)],
           ["yawn", 1.2, () => [yawn()]],
           ["wander", 1.2, wanderSteps],
@@ -1852,15 +1989,13 @@ export const createDog = (scale: number) => {
           true,
         );
       else if (!twitch && clock > nextTwitch) {
-        // Now and then a paw twitches, only just. On her back, where her
-        // mouth is free, a dream can get a woof out of her too.
-        const onBack = posture === "sprawl";
+        // A dreaming paw twitches and sometimes she gives a little woof.
         twitch = {
           t: 0,
           leg: Math.floor(Math.random() * 4),
-          woof: onBack && Math.random() < 0.3,
+          woof: Math.random() < 0.3,
         };
-        nextTwitch = clock + (onBack ? between(2.5, 6.5) : between(6, 13));
+        nextTwitch = clock + between(2.5, 6.5);
       }
       return;
     }
@@ -1944,6 +2079,17 @@ export const createDog = (scale: number) => {
     const ballAway =
       ball.state === "loose" && Math.abs(ball.x - mouthPoint().x) > 30;
     switch (c) {
+      case "sneeze":
+        setPlan(dropFirst([{ kind: "posture", posture: "stand" }, sneeze()]));
+        break;
+      case "catch":
+        if (ball.state === "loose" || ball.state === "carried") {
+          staying = false;
+          wantsFetch = false;
+          excite(0.65);
+          setPlan(tossSteps());
+        }
+        break;
       case "sit":
         setPlan(dropFirst([{ kind: "posture", posture: "sit" }]));
         break;
@@ -2169,13 +2315,23 @@ export const createDog = (scale: number) => {
   };
 
   const grab = () => {
-    if (ball.state !== "loose" && !gnawing) return false;
+    if (!visible || (ball.state !== "loose" && !gnawing)) return false;
     ball.state = "dragged";
     ball.still = false;
     ball.vx = 0;
     ball.vy = 0;
     perkUntil = clock + 0.5;
-    setPlan([{ kind: "watch" }]);
+    wagUntil = clock + 0.85;
+    excite(0.4);
+    setPlan([
+      {
+        kind: "watch",
+        mode: "stand",
+        since: 0,
+        reach: 0,
+        hand: { x: ball.x, y: ball.y },
+      },
+    ]);
     return true;
   };
 
@@ -2197,7 +2353,15 @@ export const createDog = (scale: number) => {
       wantsFetch = true;
       wagUntil = clock + 2;
       setPlan([]);
-    } else setPlan(fetchSteps());
+    } else {
+      const intercept = calm ? null : timeToCatch();
+      if (intercept !== null) {
+        // She may still be up on her hind legs watching the hand.
+        blendTo(STAND, Math.min(0.25, intercept * 0.85));
+        excite(0.65);
+      }
+      setPlan(fetchSteps(intercept));
+    }
   };
 
   /** The small on-the-spot movements of whatever it is busy with. */
@@ -2209,7 +2373,36 @@ export const createDog = (scale: number) => {
     const e = smooth(t / 0.3) * smooth(left / 0.3);
     const body = { ...base.body };
     let feet = base.feet;
-    if (act === "chew") {
+    if (act === "sneeze") {
+      // Two little hitches of the nose. The ears follow the head a
+      // fraction late and the shoulders catch her weight on the way down.
+      const pulse = (start: number, peak: number, end: number) =>
+        smooth((t - start) / (peak - start)) * smooth((end - t) / (end - peak));
+      const sniff = pulse(0.05, 0.19, 0.33) + 0.65 * pulse(0.34, 0.43, 0.58);
+      const breath = pulse(0.46, 0.88, 1.02);
+      const snap = pulse(0.88, 1.01, 1.39);
+      const brace = pulse(0.94, 1.08, 1.55);
+      body.head += -4 * sniff - 12 * breath + 27 * snap;
+      body.nod = (body.nod ?? 0) - 4 * sniff - 6 * breath + 9 * snap;
+      body.x += -1.4 * breath + 1.8 * brace;
+      body.pitch += -1.8 * breath + 4 * brace;
+      body.ear += 16 * pulse(0.96, 1.07, 1.29) - 6 * pulse(1.15, 1.32, 1.58);
+      body.tail -= 8 * brace;
+      body.jaw = 8 * breath + 14 * snap;
+    } else if (act === "toss") {
+      // Dip first, then flick the muzzle up at release.
+      const dip = smooth(t / 0.3);
+      const flick = smooth((t - 0.3) / 0.16);
+      body.head += 17 * dip - 36 * flick;
+      body.nod = -10 * flick;
+      body.y += 2 * (dip - flick);
+      body.ear += 12 * flick;
+    } else if (act === "catch") {
+      const jump = leap(base, t);
+      hopping = jump.lift;
+      Object.assign(body, jump.pose.body);
+      feet = jump.pose.feet;
+    } else if (act === "chew") {
       body.head +=
         e * (3.5 * Math.sin(TAU * 3.4 * t) + 2 * Math.sin(TAU * 0.7 * t));
       body.ear += e * 2 * Math.sin(TAU * 3.4 * t + 1);
@@ -2396,6 +2589,8 @@ export const createDog = (scale: number) => {
         BALL_RADIUS,
         Math.max(BALL_RADIUS, width - BALL_RADIUS),
       );
+    const beforeX = ball.x;
+    const beforeY = ball.y;
     moveBall(dt);
     moveSpecks(dt);
     moveTreat(dt);
@@ -2428,7 +2623,14 @@ export const createDog = (scale: number) => {
     tiltAmp = ease(tiltAmp, clock < tiltUntil && !turn, 7);
     pantAmp = ease(
       pantAmp,
-      clock < pantUntil && ball.state !== "carried" && !sleeps(posture),
+      clock < pantUntil &&
+        ball.state !== "carried" &&
+        !sleeps(posture) &&
+        !acting &&
+        !turn &&
+        gaitW === 0 &&
+        !blending() &&
+        blend.to === POSES[posture],
       5,
     );
     noseAmp = ease(noseAmp, clock < noseUntil, 5);
@@ -2446,24 +2648,25 @@ export const createDog = (scale: number) => {
     look += (lookTarget - look) * Math.min(1, dt * 8);
     // Her tail beats faster the more worked up she is.
     const keen = thrill();
-    wagPhase += TAU * (4.3 + 1.8 * keen) * dt;
+    // A little ebb between bursts, with the tip following the base.
+    wagPhase += TAU * (3.2 + 1.6 * keen + 0.3 * Math.sin(wagPhase / 3)) * dt;
     const beat = wagPhase;
-    const wag = wagAmp * (posture === "lie" || sleeps(posture) ? 0.55 : 1);
+    const wag =
+      wagAmp *
+      (0.82 + 0.18 * Math.cos(beat / 3)) *
+      (posture === "lie" || sleeps(posture) ? 0.55 : 1);
     shaking = 0;
     sway = { front: 0, rear: 0 };
     hopping = 0;
     let acted = perform(pose);
     raised = hopping + onBed();
-    // Up on her hind legs after the ball, her front paws paddle at the air.
-    // Sure she is off somewhere, she dances on them.
-    const reared = blend.to === REAR ? smooth(blend.t) : 0;
-    const dance = Math.max(reared, eagerAmp);
-    if (dance > 0.01) {
-      const step = TAU * (reared ? 3 : 2.5) * clock;
+    // Sure she is off somewhere, she dances on her front paws.
+    if (eagerAmp > 0.01) {
+      const step = TAU * 2.5 * clock;
       acted = {
         body: {
           ...acted.body,
-          y: acted.body.y + reared * 0.9 * Math.sin(step) - 0.5 * eagerAmp,
+          y: acted.body.y - 0.5 * eagerAmp,
           head: acted.body.head - 7 * eagerAmp,
           ear: acted.body.ear + 5 * eagerAmp,
           tail: acted.body.tail + 12 * eagerAmp,
@@ -2473,8 +2676,8 @@ export const createDog = (scale: number) => {
           const up = Math.sin(step + (i === 1 ? 0 : Math.PI));
           return {
             ...f,
-            lift: f.lift + reared * 2 * up + eagerAmp * 2.4 * Math.max(0, up),
-            paw: f.paw + reared * 10 * up + eagerAmp * 26 * Math.max(0, up),
+            lift: f.lift + eagerAmp * 2.4 * Math.max(0, up),
+            paw: f.paw + eagerAmp * 26 * Math.max(0, up),
           };
         }),
       };
@@ -2558,8 +2761,6 @@ export const createDog = (scale: number) => {
         acted = {
           body: {
             ...acted.body,
-            // Tucked up, it is her ear and the end of her tail that go.
-            ear: acted.body.ear + (posture === "rest" ? 2.5 * quiver : 0),
             tailCurl: acted.body.tailCurl + 0.8 * quiver,
             jaw: (acted.body.jaw ?? 0) + (woof ? 6 * tremble : 0),
           },
@@ -2579,10 +2780,16 @@ export const createDog = (scale: number) => {
     // On a scent her nose goes down to the ground and stays there.
     // Hauling, she leans back with her head low, and more with each heave.
     // However many things have her looking up, her neck only goes so far.
-    const lifted = Math.max(
-      -26 + 7 * eagerAmp,
-      -4 * perkAmp - 5 * petAmp + look + gaze.head,
-    );
+    // Keep sight of the ball through the crouch. As she springs up,
+    // the reach of the leap takes over from tracking the hand.
+    const tracking =
+      acting?.act === "catch" ? smooth(-acting.t / (CATCH.flight + 0.045)) : 1;
+    const lifted =
+      tracking *
+      Math.max(
+        -26 + 7 * eagerAmp,
+        -4 * perkAmp - 5 * petAmp + look + gaze.head,
+      );
     const head =
       acted.body.head +
       lifted +
@@ -2626,9 +2833,25 @@ export const createDog = (scale: number) => {
     };
 
     const mouth = mouthPoint(shown.body);
+    // Test the entire swept segment so a falling ball cannot skip right
+    // through her open jaws on a slow frame.
+    if (
+      acting?.act === "catch" &&
+      ball.state === "loose" &&
+      ball.vy < 0 &&
+      Math.abs(acting.t) < 0.1 &&
+      beforeY >= mouth.y &&
+      ball.y <= mouth.y
+    ) {
+      const through = (beforeY - mouth.y) / Math.max(0.001, beforeY - ball.y);
+      if (Math.abs(lerp(beforeX, ball.x, through) - mouth.x) < 9) {
+        ball.state = "carried";
+        wagUntil = clock + 2;
+      }
+    }
     if (ball.state === "carried") {
       ball.x = mouth.x;
-      ball.y = mouth.y;
+      ball.y = Math.max(BALL_RADIUS, mouth.y);
     }
     if (bed.state === "hauled") {
       // The end in her teeth comes up off the floor, and the rest follows.
@@ -2703,12 +2926,9 @@ export const createDog = (scale: number) => {
         y: ball.y,
         loose: ball.state === "loose" || ball.state === "dragged" || gnawing,
       },
-      // The z's rise from just above her head, wherever it is lying.
-      sleeping: !asleep
-        ? null
-        : posture === "sprawl"
-          ? { x: mouth.x - facing * px(2), y: mouth.y + px(9) }
-          : { x: mouth.x - facing * px(13), y: mouth.y + px(15) },
+      sleeping: asleep
+        ? { x: mouth.x - facing * px(2), y: mouth.y + px(9) }
+        : null,
       specks: specks.map((s) => ({ x: s.x, y: s.y })),
       treat: treat && { x: treat.x, y: treat.y },
       bed: {

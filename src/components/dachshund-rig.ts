@@ -42,10 +42,7 @@ export type Body = {
   tailCurl: number;
   /** Rolled over along its length: 0 upright, 180 flat on its back. */
   roll?: number;
-  /**
-   * Tips the head itself nose down (+) or up (-), on top of the neck bend.
-   * Bending the neck down and nodding back up lays the head down level.
-   */
+  /** Tips the head itself nose down (+) or up (-), on top of the neck bend. */
   nod?: number;
   /** How far the mouth is open, in degrees at the hinge of the jaw. */
   jaw?: number;
@@ -163,7 +160,7 @@ export const SIT: Pose = {
 export const LIE: Pose = {
   feet: [
     foot(9, 0, 8, 90),
-    foot(13.5, 0.2, 5),
+    foot(11, 0.2, 5),
     foot(10.5, 0, 8, 90),
     foot(15.5, 0.2, 5),
   ],
@@ -175,29 +172,6 @@ export const LIE: Pose = {
     ear: 0,
     tail: -44,
     tailCurl: 1.5,
-  },
-};
-
-/**
- * Asleep tucked up: chin flat on the front paws and the tail wrapped in.
- * The neck bends right down and the head nods back up, so it lies level.
- */
-export const REST: Pose = {
-  feet: [
-    foot(9, 0, 8, 90),
-    foot(15, 0.2, 5),
-    foot(10.5, 0, 8, 90),
-    foot(17, 0.2, 5),
-  ],
-  body: {
-    x: -3,
-    y: 14.6,
-    pitch: -3,
-    head: 105,
-    nod: -98,
-    ear: -6,
-    tail: -160,
-    tailCurl: -6,
   },
 };
 
@@ -332,6 +306,12 @@ export const PAW: Pose = {
   body: { ...SIT.body, x: 1.6, pitch: -30, head: 22 },
 };
 
+/** Waiting for a throw. Shift back onto three feet and fold one wrist. */
+export const POINT: Pose = {
+  feet: [HIND_REST, foot(-4, 6.5, 65), HIND_REST, FRONT_REST],
+  body: { ...STAND_BODY, x: -1.8, pitch: -2, ear: 5, tail: 14 },
+};
+
 /** Up on her hind legs, front paws reaching for something overhead. */
 export const REAR: Pose = {
   feet: [
@@ -360,12 +340,6 @@ export const SPLOOT: Pose = {
     foot(15.5, 0.2, 5),
   ],
   body: { ...LIE.body, x: -1, y: 14.8, pitch: -3, tail: 6 },
-};
-
-/** Lying awake with her chin down on her paws. */
-export const CHIN: Pose = {
-  feet: REST.feet,
-  body: { ...REST.body, tail: -44, tailCurl: 1.5 },
 };
 
 /** Nose to the ground, following a smell. */
@@ -1473,7 +1447,10 @@ export const draw = ({ feet, body }: Pose, view: View = RIGHT): Drawing => {
   const tailCos = Math.cos(rad(view.rear - view.lag));
   const tailPut = (p: Pt): Pt => {
     const q = ride(p);
-    return { x: tailX + (q.x - tailRoot.x) * tailCos, y: tip.at(q.y, 0, 0) };
+    return {
+      x: tailX + (q.x - tailRoot.x) * tailCos,
+      y: tip.at(q.y, 0, 0),
+    };
   };
 
   return {
