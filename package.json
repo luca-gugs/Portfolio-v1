@@ -9,6 +9,7 @@
     "build": "next build",
     "dev": "next dev",
     "lint": "next lint",
+    "test": "tsc --target es2022 --module commonjs --strict --skipLibCheck --outDir .next/honey-tests tests/honey.test.ts && node --test .next/honey-tests/tests/honey.test.js",
     "start": "next start"
   },
   "dependencies": {

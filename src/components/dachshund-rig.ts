@@ -42,11 +42,10 @@ export type Body = {
   tailCurl: number;
   /** Rolled over along its length: 0 upright, 180 flat on its back. */
   roll?: number;
-  /**
-   * Tips the head itself nose down (+) or up (-), on top of the neck bend.
-   * Bending the neck down and nodding back up lays the head down level.
-   */
+  /** Tips the head itself nose down (+) or up (-), on top of the neck bend. */
   nod?: number;
+  /** How far the mouth is open, in degrees at the hinge of the jaw. */
+  jaw?: number;
 };
 
 /** Feet in the order near hind, near front, far hind, far front. */
@@ -79,6 +78,8 @@ const FAR_OFFSET: Pt = { x: 2.6, y: -1.2 };
 
 const HIP: Pt = { x: 38.5, y: 34.5 };
 const SHOULDER: Pt = { x: 86.5, y: 37.5 };
+/** How far the shoulders are ahead of the hips. */
+export const TRUNK = SHOULDER.x - HIP.x;
 const HIND_TOE_X = 37.5;
 const FRONT_TOE_X = 85;
 const PIVOT: Pt = { x: 58, y: 36 };
@@ -159,7 +160,7 @@ export const SIT: Pose = {
 export const LIE: Pose = {
   feet: [
     foot(9, 0, 8, 90),
-    foot(13.5, 0.2, 5),
+    foot(11, 0.2, 5),
     foot(10.5, 0, 8, 90),
     foot(15.5, 0.2, 5),
   ],
@@ -171,29 +172,6 @@ export const LIE: Pose = {
     ear: 0,
     tail: -44,
     tailCurl: 1.5,
-  },
-};
-
-/**
- * Asleep tucked up: chin flat on the front paws and the tail wrapped in.
- * The neck bends right down and the head nods back up, so it lies level.
- */
-export const REST: Pose = {
-  feet: [
-    foot(9, 0, 8, 90),
-    foot(15, 0.2, 5),
-    foot(10.5, 0, 8, 90),
-    foot(17, 0.2, 5),
-  ],
-  body: {
-    x: -3,
-    y: 14.6,
-    pitch: -3,
-    head: 105,
-    nod: -98,
-    ear: -6,
-    tail: -160,
-    tailCurl: -6,
   },
 };
 
@@ -289,6 +267,122 @@ export const STRETCH: Pose = {
   },
 };
 
+/** A play bow: elbows down, rump and tail up, looking right at you. */
+export const BOW: Pose = {
+  feet: [HIND_REST, foot(11, 0, 10), HIND_REST, foot(13, 0, 10)],
+  body: {
+    x: -2,
+    y: 4.6,
+    pitch: 19,
+    head: -34,
+    ear: 4,
+    tail: 30,
+    tailCurl: 3,
+  },
+};
+
+/** Sitting up on her haunches with her front paws tucked at her chest. */
+export const BEG: Pose = {
+  feet: [
+    foot(24, 0, 8, 90),
+    foot(-6, 27, 105),
+    foot(26, 0, 8, 90),
+    foot(-3, 29, 100),
+  ],
+  body: {
+    x: -2,
+    y: 4.2,
+    pitch: -62,
+    head: 52,
+    ear: 0,
+    tail: 56,
+    tailCurl: -3.5,
+  },
+};
+
+/** Sitting, with one front paw held up to be shaken. */
+export const PAW: Pose = {
+  feet: [SIT.feet[0]!, foot(10, 14, 48), SIT.feet[2]!, FRONT_REST],
+  body: { ...SIT.body, x: 1.6, pitch: -30, head: 22 },
+};
+
+/** Waiting for a throw. Shift back onto three feet and fold one wrist. */
+export const POINT: Pose = {
+  feet: [HIND_REST, foot(-4, 6.5, 65), HIND_REST, FRONT_REST],
+  body: { ...STAND_BODY, x: -1.8, pitch: -2, ear: 5, tail: 14 },
+};
+
+/** Up on her hind legs, front paws reaching for something overhead. */
+export const REAR: Pose = {
+  feet: [
+    foot(12, 0, HIND_PAW, 40),
+    foot(2, 26, 60),
+    foot(14, 0, HIND_PAW, 40),
+    foot(7, 31, 50),
+  ],
+  body: {
+    x: -6,
+    y: -1,
+    pitch: -56,
+    head: 30,
+    ear: 0,
+    tail: 22,
+    tailCurl: 1,
+  },
+};
+
+/** Lying flat with her hind legs stretched out behind her. */
+export const SPLOOT: Pose = {
+  feet: [
+    foot(-27, 0.4, 174, 84),
+    foot(13.5, 0.2, 5),
+    foot(-24, 0.4, 174, 84),
+    foot(15.5, 0.2, 5),
+  ],
+  body: { ...LIE.body, x: -1, y: 14.8, pitch: -3, tail: 6 },
+};
+
+/** Nose to the ground, following a smell. */
+export const SNIFF: Pose = {
+  feet: STAND_FEET,
+  body: { ...STAND_BODY, y: 0.8, pitch: 5, head: 66, nod: -6, tail: 8 },
+};
+
+/** Told off: low, ears back, tail tucked. */
+export const COWER: Pose = {
+  feet: STAND_FEET,
+  body: {
+    x: 0,
+    y: 3,
+    pitch: 3,
+    head: 34,
+    nod: -14,
+    ear: -8,
+    tail: -62,
+    tailCurl: -3,
+  },
+};
+
+/** Braced and leaning back, head low, to pull on something. */
+export const TUG: Pose = {
+  feet: [
+    foot(4, 0, HIND_PAW, 10),
+    foot(5, 0, 24),
+    foot(2, 0, HIND_PAW, 10),
+    foot(7, 0, 24),
+  ],
+  body: {
+    x: -4,
+    y: 3,
+    pitch: 5,
+    head: 48,
+    nod: 6,
+    ear: 0,
+    tail: 4,
+    tailCurl: 0,
+  },
+};
+
 /** A pose part of the way from a to b. */
 export const mix = (a: Pose, b: Pose, t: number): Pose => ({
   feet: a.feet.map((f, i) => {
@@ -311,6 +405,7 @@ export const mix = (a: Pose, b: Pose, t: number): Pose => ({
     tailCurl: lerp(a.body.tailCurl, b.body.tailCurl, t),
     roll: lerp(a.body.roll ?? 0, b.body.roll ?? 0, t),
     nod: lerp(a.body.nod ?? 0, b.body.nod ?? 0, t),
+    jaw: lerp(a.body.jaw ?? 0, b.body.jaw ?? 0, t),
   },
 });
 
@@ -359,6 +454,28 @@ export const WALK: Gait = {
 };
 
 /**
+ * A trot: the legs move in diagonal pairs, quick and springy. It is how
+ * she gets about when she has somewhere to be but is not in a rush.
+ */
+export const TROT: Gait = {
+  sweep: 15,
+  duty: 0.5,
+  phases: [0, 0.5, 0.5, 0],
+  lift: [3.5, 3],
+  curl: [46, 30],
+  reach: [0.6, 0.6],
+  body: (p) => ({
+    x: 0,
+    y: 0.5 * Math.cos(2 * TAU * (p - 0.1)),
+    pitch: 0.45 * Math.sin(2 * TAU * p + 1.4),
+    head: -3 + 0.8 * Math.sin(2 * TAU * p - 0.6),
+    ear: 6 + 5 * Math.sin(2 * TAU * (p - 0.22)),
+    tail: 10 + 3 * Math.sin(TAU * p + 1),
+    tailCurl: 1 + 1.2 * Math.sin(TAU * p - 0.4),
+  }),
+};
+
+/**
  * A bounding run: the hind pair pushes off together, then the front pair
  * lands. The body rocks with it, the ear flies back and the neck reaches.
  */
@@ -384,7 +501,7 @@ export const RUN: Gait = {
 };
 
 /** One foot at stride phase p (0 = touchdown). */
-const gaitFoot = (g: Gait, p: number, hind: boolean): Foot => {
+export const gaitFoot = (g: Gait, p: number, hind: boolean): Foot => {
   const { sweep, duty } = g;
   const side = hind ? 1 : 0;
   const reach = g.reach[side]!;
@@ -582,10 +699,19 @@ const outline = (pts: readonly Pt[]) => {
 
 /**
  * A point of an outline, with how thick the part is there (`half`, to
- * either side), how far the part sits from the middle of the dog, and how
- * far along the body it is: 0 at the hips, 1 from the shoulders forward.
+ * either side), how far the part sits from the middle of the dog, how far
+ * along the body it is (0 at the hips, 1 from the shoulders forward), and
+ * how it has been turned: `len` is where the point was along the part
+ * before turning, and `cos` is how far across the screen a step along the
+ * part now goes (1 from the side, 0 end-on, -1 facing the other way).
  */
-type Slice = Pt & { half: number; away: number; fore: number };
+type Slice = Pt & {
+  half: number;
+  away: number;
+  fore: number;
+  cos: number;
+  len: number;
+};
 
 /** Many points along the smooth closed curve through the given ones. */
 const trace = (pts: readonly Slice[]): Slice[] => {
@@ -607,6 +733,8 @@ const trace = (pts: readonly Slice[]): Slice[] => {
         half: lerp(p1.half, p2.half, t),
         away: lerp(p1.away, p2.away, t),
         fore: lerp(p1.fore, p2.fore, t),
+        cos: lerp(p1.cos, p2.cos, t),
+        len: lerp(p1.len, p2.len, t),
       });
     }
   }
@@ -619,11 +747,25 @@ const ring = (out: readonly Pt[], back: Pt[]) =>
     .join("") + "Z";
 
 /**
+ * A slice across a round part: where it is on screen, its top and bottom,
+ * and half its width as seen from here.
+ */
+type Hoop = { x: number; top: number; bottom: number; half: number };
+
+/**
  * The same smooth outline, for a part that is turned part of the way round
  * and so shows some of its thickness. Works row by row: each row runs from
  * the leftmost to the rightmost thing at that height.
+ *
+ * A part is round in section, not a box: each end of a slice across it is
+ * taken as a circle as wide as the part is thick there. Turning a circle
+ * does not change its outline, which is what keeps a neck the same width
+ * as it twists, the way a round neck is, and gives a muzzle a round end.
+ *
+ * A part can also give slices across itself as `hoops`, and each bulges
+ * out by as much of its width as there is at that height.
  */
-const thicken = (pts: readonly Slice[]) => {
+const thicken = (pts: readonly Slice[], hoops: readonly Hoop[] = []) => {
   const along = trace(pts);
   let top = Infinity;
   let bottom = -Infinity;
@@ -633,29 +775,71 @@ const thicken = (pts: readonly Slice[]) => {
   }
   const left: Pt[] = [];
   const right: Pt[] = [];
-  const rows = Math.max(2, Math.ceil((bottom - top) / 0.9));
+  const rows = Math.max(2, Math.ceil((bottom - top) / 0.5));
   for (let r = 0; r <= rows; r++) {
     const y = lerp(top + 0.05, bottom - 0.05, r / rows);
-    let lo = Infinity;
-    let hi = -Infinity;
+    // Where the flat outline starts and ends at this height, with how
+    // thick the part is and how it is turned at either end.
+    let near = Infinity;
+    let far = -Infinity;
+    let nearHalf = 0;
+    let farHalf = 0;
+    let nearCos = 1;
+    let farCos = 1;
+    let nearLen = 0;
+    let farLen = 0;
     for (let i = 0; i < along.length; i++) {
       const a = along[i]!;
       const b = along[(i + 1) % along.length]!;
       if (a.y <= y === b.y <= y) continue;
       const t = (y - a.y) / (b.y - a.y);
       const x = lerp(a.x, b.x, t);
-      const half = lerp(a.half, b.half, t);
-      lo = Math.min(lo, x - half);
-      hi = Math.max(hi, x + half);
+      if (x < near) {
+        near = x;
+        nearHalf = lerp(a.half, b.half, t);
+        nearCos = lerp(a.cos, b.cos, t);
+        nearLen = lerp(a.len, b.len, t);
+      }
+      if (x > far) {
+        far = x;
+        farHalf = lerp(a.half, b.half, t);
+        farCos = lerp(a.cos, b.cos, t);
+        farLen = lerp(a.len, b.len, t);
+      }
+    }
+    let lo = Infinity;
+    let hi = -Infinity;
+    if (near <= far) {
+      // A circle at each end, no wider than the slice is long. Its middle
+      // sits in from the end, toward the other end of the part, so turning
+      // brings it out past the end, and end-on shows the whole of it.
+      const long = Math.abs(farLen - nearLen) / 2;
+      const inward = farLen >= nearLen ? 1 : -1;
+      const a = Math.min(nearHalf, long);
+      const b = Math.min(farHalf, long);
+      const nearMiddle = near + inward * a * nearCos;
+      const farMiddle = far - inward * b * farCos;
+      lo = Math.min(nearMiddle - a, farMiddle - b);
+      hi = Math.max(nearMiddle + a, farMiddle + b);
+    }
+    for (const hoop of hoops) {
+      if (y < hoop.top || y > hoop.bottom) continue;
+      const tall = (hoop.bottom - hoop.top) / 2;
+      const up = tall > 0 ? (y - (hoop.top + hoop.bottom) / 2) / tall : 0;
+      const reach = hoop.half * Math.sqrt(Math.max(0, 1 - up * up));
+      lo = Math.min(lo, hoop.x - reach);
+      hi = Math.max(hi, hoop.x + reach);
     }
     if (lo > hi) continue;
     left.push({ x: lo, y });
     right.push({ x: hi, y });
   }
   // Rows are cut straight across, so a nearly level edge can leave one
-  // row sticking out past its neighbours, or falling short of them. First
-  // no row may reach further than both rows beside it, then each row is
-  // let out as far as the rows beside it. That takes the spikes off.
+  // row sticking out past both its neighbours, or falling short of both.
+  // First no row may reach further than both rows beside it, then a row
+  // that falls short of both is let out to the nearer of them. That takes
+  // spikes and nicks off and leaves a slope exactly as it was. The top and
+  // bottom rows are left alone, so the ends stay rounded.
   const beside = (side: Pt[], i: number) => [
     side[i - 1]?.x ?? side[i + 1]?.x ?? side[i]!.x,
     side[i + 1]?.x ?? side[i - 1]?.x ?? side[i]!.x,
@@ -667,7 +851,10 @@ const thicken = (pts: readonly Slice[]) => {
       y: p.y,
     }));
     return trimmed.map((p, i) => ({
-      x: out(p.x, ...beside(trimmed, i)),
+      x:
+        i === 0 || i === trimmed.length - 1
+          ? p.x
+          : out(p.x, back(...beside(trimmed, i))),
       y: p.y,
     }));
   };
@@ -741,14 +928,29 @@ const TORSO_POINTS: Pts = [
   [28.6, 38.5], [26.9, 34], [27.6, 31],
 ];
 // prettier-ignore
-/** Thick neck, rounded skull, a clear stop and a medium, blunt muzzle. */
+/**
+ * Thick neck, rounded skull, a clear stop and a medium, blunt muzzle. The
+ * outline runs in along the lips to the corner of the mouth and out again,
+ * so the mouth can open. Shut, the two lips lie over one another.
+ */
 const HEAD_POINTS: Pts = [
   [72, 30], [76.5, 26.1], [79.4, 24], [81.6, 21.4], [84, 18], [87, 14],
   [90, 10.6], [94, 8.8], [98, 8.6], [101.3, 10.2], [103, 12.8], [106, 14.2],
-  [109.4, 15], [111.6, 15.6], [112.9, 16.8], [113, 18.6], [111.6, 20], [109, 20.9],
+  [109.4, 15], [111.6, 15.6], [112.9, 16.8], [113.1, 18.1],
+  [112.5, 18.9], [103.4, 19.7], [112.3, 18.5],
+  [111.6, 20], [109, 20.9],
   [106, 21.8], [102.8, 23.2], [99.5, 25.6], [97, 29.5], [95.2, 34], [93.6, 38],
   [91.6, 41.4], [88.5, 43.5], [83, 42], [78, 36],
 ];
+/** The corner of the mouth, where the lower jaw hinges. */
+const JAW: Pt = { x: 103.4, y: 19.7 };
+/**
+ * How much of the opening of the jaw each head point takes: all of it
+ * along the lower lip and chin, some where the skin of the throat pulls.
+ */
+const HEAD_JAW = HEAD_POINTS.map((_, i) =>
+  i >= 18 && i <= 21 ? 1 : i === 22 ? 0.4 : 0,
+);
 // prettier-ignore
 /** A folded ear: lifts a little at the base, then lies back along the neck. */
 const EAR_POINTS: Pts = [
@@ -766,32 +968,53 @@ const HEAD_BEND = HEAD_POINTS.map(([x, y]) =>
 /** How much of a nod each head point takes: only the skull and muzzle. */
 const HEAD_NOD = HEAD_BEND.map((share) => smooth((share - 0.6) / 0.4));
 
-/** Lays a point of the head where the nod and the neck bend put it. */
-const poseHead = (p: Pt, body: Body, bend = 1, nod = 1): Pt =>
-  turn(turn(p, SKULL, (body.nod ?? 0) * nod), NECK, body.head * bend);
+/**
+ * Lays a point of the head where the nod and the neck bend put it, and
+ * drops it with the lower jaw by as much as it belongs to it (`jaw`).
+ */
+const poseHead = (p: Pt, body: Body, bend = 1, nod = 1, jaw = 0): Pt => {
+  const open = jaw && body.jaw ? turn(p, JAW, body.jaw * jaw) : p;
+  return turn(turn(open, SKULL, (body.nod ?? 0) * nod), NECK, body.head * bend);
+};
 
-// How thick each part is, front to back of the screen. The barrel of the
-// body is round, so it is thinner toward the back and the belly.
+// How thick each part is, front to back of the screen.
 /** Half the width of the body, side to side. */
 const TORSO_WIDE = 8.6;
-const TORSO_HALF = TORSO_POINTS.map(
-  ([, y]) => TORSO_WIDE * Math.sqrt(1 - Math.pow((y - 37) / 12.8, 2)),
-);
 /** A broad skull narrowing to the muzzle, side to side. */
-const HEAD_WIDE = HEAD_POINTS.map(([x]) =>
+const HEAD_WIDE = HEAD_POINTS.map(([x, y]) =>
   x < 97
-    ? lerp(9, 6.8, smooth((x - 86) / 11))
+    ? // The neck below the skull is the narrower of the two.
+      lerp(8.6, 6.8, smooth((x - 88) / 9)) * lerp(1, 0.7, smooth((y - 21) / 10))
     : lerp(6.8, 2.9, smooth((x - 100) / 11)),
 );
-/** The same seen end-on, where the top of the skull is domed. */
+/**
+ * The same seen end-on, where the top of the skull is domed. Where the
+ * neck runs back along the withers and down into the chest it has no
+ * thickness of its own: there the body's roundness is the trunk's.
+ */
 const HEAD_HALF = HEAD_POINTS.map(
-  ([, y], i) => HEAD_WIDE[i]! * lerp(0.72, 1, smooth((y - 8.6) / 4.6)),
+  ([x, y], i) =>
+    HEAD_WIDE[i]! *
+    lerp(0.34, 1, smooth((y - 8.6) / 7)) *
+    smooth((x - 74) / 5) *
+    (1 - smooth((y - 34) / 6)),
 );
 const EAR_HALF = 1.5;
 /** How much of its depth an ear keeps as the head rolls over. */
 const EAR_TUCK = 0.5;
-/** How far the ear sits from the middle of the skull: it hangs outward. */
-const earDepth = (y: number) => lerp(5.2, 7.8, smooth((y - 9) / 11));
+/**
+ * How far the ear sits from the middle of the skull, seen from the front.
+ * It starts close in, up on the dome, and hangs outward.
+ */
+const earDepth = (y: number) => lerp(3.4, 7.8, smooth((y - 9) / 9));
+/**
+ * The same while the head is only part of the way round. The flap is
+ * loose, so it hangs down against the neck and does not swing out as far
+ * as a stiff one would.
+ */
+const earHang = (y: number) => lerp(3.4, 3.1, smooth((y - 9) / 9));
+/** The flap thins toward its tip, which keeps the tip rounded. */
+const earHalf = (y: number) => EAR_HALF * lerp(1, 0.2, smooth((y - 16) / 4.6));
 /** How far each leg sits from the middle of the body, near side first. */
 const LEG_DEPTH = [5.5, 4.6, -5.5, -4.6];
 
@@ -1008,6 +1231,7 @@ const headView = (body: Body, view: View) => {
       away,
       /** How much of the part's thickness shows side to side. */
       side: Math.abs(Math.sin(a)),
+      cos: Math.cos(a),
     };
   };
 };
@@ -1027,6 +1251,10 @@ type Flat = Pt & {
   away: number;
   /** How far along the body: 0 at the hips, 1 from the shoulders forward. */
   fore: number;
+  /** Where it is along the part, before any turning. */
+  len: number;
+  /** How far across the screen a step along the part goes: see `Slice`. */
+  cos: number;
   /** Half its thickness as seen end-on, and half its width across. */
   depth: number;
   wide: number;
@@ -1086,7 +1314,7 @@ export const draw = ({ feet, body }: Pose, view: View = RIGHT): Drawing => {
   // nothing halfway through a roll. Otherwise flat parts show their
   // thickness side to side when the dog is turned, and square on the
   // plain outline will do.
-  const shape = (pts: Flat[]) =>
+  const shape = (pts: Flat[], hoops: readonly Hoop[] = []) =>
     tip.tipped
       ? barrel(
           pts.map((p) => ({
@@ -1095,6 +1323,8 @@ export const draw = ({ feet, body }: Pose, view: View = RIGHT): Drawing => {
             half: p.wide,
             away: p.away,
             fore: p.fore,
+            cos: 1,
+            len: p.len,
           })),
           tip,
         )
@@ -1103,48 +1333,110 @@ export const draw = ({ feet, body }: Pose, view: View = RIGHT): Drawing => {
             pts.map((p) => ({
               x: p.x,
               y: tip.at(p.y, p.away, p.fore),
-              half: p.depth * p.side,
+              half: p.depth,
               away: 0,
               fore: p.fore,
+              cos: p.cos,
+              len: p.len,
             })),
+            hoops,
           )
         : outline(pts.map((p) => ({ x: p.x, y: tip.at(p.y, p.away, p.fore) })));
 
-  const torso = TORSO_POINTS.map(([x, y], i) => {
+  const torso = TORSO_POINTS.map(([x, y]) => {
     const p = ride({ x, y });
     return {
       x: CENTER_X + spine.at(p.x).x,
       y: p.y,
       away: 0,
       fore: foreOf(x),
-      depth: TORSO_HALF[i]!,
+      len: p.x,
+      cos: Math.cos(rad(spine.yawAt(p.x))),
+      // Its thickness comes from `hoops` below, not from its outline.
+      depth: 0,
       wide: TRUNK_WIDE,
       side: Math.abs(Math.sin(rad(spine.yawAt(p.x)))),
     };
   });
 
+  // The trunk is round in section from rump to chest, so turned it shows
+  // a rounded end and never a flat one. These are its slices.
+  const hoops = (): Hoop[] => {
+    const along = trace(
+      TORSO_POINTS.map(([x, y]) => ({
+        ...ride({ x, y }),
+        half: 0,
+        away: 0,
+        fore: 0,
+        cos: 1,
+        len: x,
+      })),
+    );
+    let left = Infinity;
+    let right = -Infinity;
+    for (const p of along) {
+      left = Math.min(left, p.x);
+      right = Math.max(right, p.x);
+    }
+    const slices: Hoop[] = [];
+    const count = Math.ceil((right - left) / 1.1);
+    for (let k = 0; k <= count; k++) {
+      const x = lerp(left + 0.2, right - 0.2, k / count);
+      let top = Infinity;
+      let bottom = -Infinity;
+      for (let i = 0; i < along.length; i++) {
+        const a = along[i]!;
+        const b = along[(i + 1) % along.length]!;
+        if (a.x <= x === b.x <= x) continue;
+        const y = lerp(a.y, b.y, (x - a.x) / (b.x - a.x));
+        top = Math.min(top, y);
+        bottom = Math.max(bottom, y);
+      }
+      if (top > bottom) continue;
+      const fore = foreOf(x - body.x);
+      const high = tip.at(top, 0, fore);
+      const low = tip.at(bottom, 0, fore);
+      // It narrows toward either end, like the end of a loaf.
+      const wide = TORSO_WIDE * Math.min(1, Math.pow((bottom - top) / 14, 0.6));
+      slices.push({
+        x: CENTER_X + spine.at(x).x,
+        top: Math.min(high, low),
+        bottom: Math.max(high, low),
+        half: wide * Math.abs(Math.sin(rad(spine.yawAt(x)))),
+      });
+    }
+    return slices;
+  };
+
   const seen = headView(body, view);
   const head = HEAD_POINTS.map(([x, y], i) => {
     const share = HEAD_BEND[i]!;
-    const bent = ride(poseHead({ x, y }, body, share, HEAD_NOD[i]));
+    const bent = ride(
+      poseHead({ x, y }, body, share, HEAD_NOD[i], HEAD_JAW[i]),
+    );
     return {
       ...seen(bent, share, 0),
       fore: 1,
+      len: bent.x,
       depth: HEAD_HALF[i]!,
       wide: HEAD_WIDE[i]!,
     };
   });
+  // How nearly end-on the head is: 0 from the side, 1 from the front.
+  const facing = Math.abs(Math.sin(rad(view.front + view.lead)));
   const ear = (side: number) =>
     EAR_POINTS.map(([x, y]) => {
       const flopped = turn({ x, y }, EAR_ROOT, body.ear);
       const bent = ride(poseHead(flopped, body));
+      const out = lerp(earHang(y), earDepth(y), smooth((facing - 0.8) / 0.18));
       return {
-        ...seen(bent, 1, side * earDepth(y)),
+        ...seen(bent, 1, side * out),
         // Going over, the ears lie in close against the skull, so they
         // stay part of the head's outline and never float free of it.
         away: side * earDepth(y) * EAR_TUCK,
         fore: 1,
-        depth: EAR_HALF,
+        len: bent.x,
+        depth: earHalf(y),
         wide: EAR_HALF,
       };
     });
@@ -1155,13 +1447,16 @@ export const draw = ({ feet, body }: Pose, view: View = RIGHT): Drawing => {
   const tailCos = Math.cos(rad(view.rear - view.lag));
   const tailPut = (p: Pt): Pt => {
     const q = ride(p);
-    return { x: tailX + (q.x - tailRoot.x) * tailCos, y: tip.at(q.y, 0, 0) };
+    return {
+      x: tailX + (q.x - tailRoot.x) * tailCos,
+      y: tip.at(q.y, 0, 0),
+    };
   };
 
   return {
     legs,
     tail: tailPath(body.tail, body.tailCurl, tailPut),
-    torso: shape(torso),
+    torso: shape(torso, turned && !tip.tipped ? hoops() : []),
     head: shape(head),
     // Square on, the far ear is hidden exactly behind the near one.
     ears: [shape(ear(1)), turned || tip.tipped ? shape(ear(-1)) : ""],
