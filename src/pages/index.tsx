@@ -20,6 +20,11 @@ const socials = [
 
 const writing = [
   {
+    href: "/writing/what-we-talk-about-when-we-talk-about-ai-slop",
+    company: "What We Talk About When We Talk About AI Slop",
+    dates: "December 2026",
+  },
+  {
     href: "/writing/how-i-got-here",
     company: "How I got here",
     dates: "November 2026",
